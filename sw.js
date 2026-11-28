@@ -1,28 +1,65 @@
-// 離線快取：先嘗試網路（有更新就拿新版），沒網路時改用快取，廚房收訊差也能開。
-// 修改檔案後請把 VERSION 加 1，舊快取會被清掉。
-const VERSION = 'steak-timer-v1';
-const FILES = ['./', './index.html', './manifest.webmanifest',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
+/* Service Worker：讓計時器可以離線使用、加到主畫面
+ *
+ * 策略是「網路優先」：有網路就向伺服器拿最新的檔案（並順手更新快取），沒網路才用快取。
+ * 所以平常更新程式後，手機重新打開 App 就會拿到新版。
+ *
+ * ★ 每次修改程式後，請把下面的 VERSION 加 1（例如 v2 → v3）。
+ *   版本變了，瀏覽器才會重新下載整份離線快取，並清掉舊版。設定頁最下方會顯示目前版本。
+ * ★ 新增檔案時，記得把路徑加進 FILES，離線時才讀得到。
+ */
+const VERSION = 'steak-timer-v2';
 
-self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+const FILES = [
+  './',
+  './index.html',
+  './style.css',
+  './js/store.js',
+  './js/sounds.js',
+  './js/audio.js',
+  './js/app.js',
+  './manifest.webmanifest',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/apple-touch-icon.png',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(VERSION)
+      // cache: 'reload' 表示略過瀏覽器的 HTTP 快取，直接向伺服器要最新的檔案
+      .then((cache) => cache.addAll(FILES.map((url) => new Request(url, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
-self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k))))
-    .then(() => self.clients.claim()));
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((key) => key !== VERSION).map((key) => caches.delete(key))))
+      .then(() => self.clients.claim())
+  );
 });
 
-self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
-  e.respondWith(
-    fetch(e.request)
-      .then(res => {
-        const copy = res.clone();
-        caches.open(VERSION).then(c => c.put(e.request, copy));
-        return res;
-      })
-      .catch(() => caches.match(e.request, { ignoreSearch: true }))
+/** 向伺服器要檔案。cache: 'no-cache' 會確認檔案有沒有更新，避免 HTML 與 JS 新舊版本混在一起。 */
+function fromNetwork(request) {
+  return fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' }).then((response) => {
+    if (!response.ok) return response;
+    // 經過轉址的回應不能直接拿來回覆頁面請求，重新包裝成一般回應
+    const clean = response.redirected
+      ? new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers })
+      : response;
+    const copy = clean.clone();
+    caches.open(VERSION).then((cache) => cache.put(request, copy)).catch(() => {});
+    return clean;
+  });
+}
+
+self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  event.respondWith(
+    fromNetwork(request).catch(() =>
+      caches.match(request, { ignoreSearch: true }).then((hit) => hit || caches.match('./index.html'))
+    )
   );
 });

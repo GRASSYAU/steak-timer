@@ -3,7 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1a1210">
+<meta name="theme-color" content="#0f0b0a">
+<meta name="description" content="煎牛排用的循環倒數計時器：固定間隔提醒翻面，可設定總輪數、提示聲、語音播報與結束音樂">
+<meta name="format-detection" content="telephone=no">
 <title>牛排翻面計時器</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -12,374 +14,282 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="牛排計時">
-<style>
-  :root {
-    --bg: #1a1210;
-    --panel: #2a1d19;
-    --text: #f5ece6;
-    --muted: #b8a59b;
-    --accent: #e8572a;
-    --accent-2: #f2a541;
-    --ok: #5cb85c;
-    --ring-bg: #3a2a24;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  body {
-    background: var(--bg);
-    color: var(--text);
-    font-family: system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
-    display: flex;
-    justify-content: center;
-    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
-    -webkit-tap-highlight-color: transparent;
-  }
-  main { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 16px; }
-  h1 { margin: 4px 0 0; font-size: 1.3rem; text-align: center; letter-spacing: .05em; }
-
-  /* 倒數圓環 */
-  .dial { position: relative; width: min(78vw, 320px); aspect-ratio: 1; margin: 0 auto; }
-  .dial svg { width: 100%; height: 100%; transform: rotate(-90deg); }
-  .dial circle { fill: none; stroke-width: 14; }
-  .dial .track { stroke: var(--ring-bg); }
-  .dial .progress { stroke: var(--accent); stroke-linecap: round; transition: stroke .2s; }
-  .dial-center {
-    position: absolute; inset: 0; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 4px;
-  }
-  .seconds { font-size: clamp(4rem, 22vw, 6.5rem); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
-  .round { font-size: 1.05rem; color: var(--muted); }
-  .status { font-size: 1rem; color: var(--accent-2); min-height: 1.4em; }
-
-  body.flash { animation: flash .6s ease-out; }
-  @keyframes flash { 0% { background: var(--accent); } 100% { background: var(--bg); } }
-  body.done .progress { stroke: var(--ok); }
-
-  /* 控制按鈕 */
-  .controls { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
-  button {
-    font: inherit; font-size: 1.2rem; font-weight: 600; border: 0; border-radius: 14px;
-    padding: 16px; cursor: pointer; color: var(--text); background: var(--panel);
-  }
-  button.primary { background: var(--accent); color: #fff; }
-  button:active { transform: scale(.98); }
-  button:disabled { opacity: .4; cursor: not-allowed; }
-
-  /* 設定區 */
-  .settings { background: var(--panel); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
-  .settings.locked { opacity: .5; pointer-events: none; }
-  .field label.title { display: flex; justify-content: space-between; font-weight: 600; margin-bottom: 8px; }
-  .field .value { color: var(--accent-2); font-variant-numeric: tabular-nums; }
-  input[type=range] { width: 100%; accent-color: var(--accent); height: 28px; }
-  .presets { display: flex; gap: 8px; margin-top: 8px; }
-  .presets button { flex: 1; font-size: .95rem; padding: 8px 0; background: var(--ring-bg); border-radius: 10px; }
-  .presets button.active { background: var(--accent); color: #fff; }
-  .row { display: flex; align-items: center; gap: 12px; }
-  .stepper { display: flex; align-items: center; gap: 8px; }
-  .stepper button { width: 44px; height: 44px; padding: 0; font-size: 1.4rem; background: var(--ring-bg); border-radius: 10px; }
-  .stepper input {
-    width: 64px; height: 44px; text-align: center; font: inherit; font-size: 1.2rem;
-    background: var(--bg); color: var(--text); border: 1px solid var(--ring-bg); border-radius: 10px;
-  }
-  .check { display: flex; align-items: center; gap: 10px; cursor: pointer; }
-  .check input { width: 22px; height: 22px; accent-color: var(--accent); }
-  .hint { font-size: .85rem; color: var(--muted); margin: 0; line-height: 1.5; }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main>
-  <h1>🥩 牛排翻面計時器</h1>
 
-  <div class="dial">
-    <svg viewBox="0 0 200 200" aria-hidden="true">
-      <circle class="track" cx="100" cy="100" r="88"></circle>
-      <circle class="progress" id="progress" cx="100" cy="100" r="88"></circle>
-    </svg>
-    <div class="dial-center">
-      <div class="seconds" id="seconds" aria-live="polite">20</div>
-      <div class="round" id="round">準備開始</div>
-      <div class="status" id="status"></div>
+<!-- 圖示庫：用 <use href="#i-名稱"> 取用 -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="2.6"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h7M17 7h3M4 17h3M13 17h7"/><circle cx="14" cy="7" r="3"/><circle cx="10" cy="17" r="3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6L7 10H4z"/><path d="M16 9.5a3.5 3.5 0 010 5M18.6 7a7 7 0 010 10"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 2.8c.6 3.2-1.4 4.9-2.9 6.8C7.8 11.3 7 12.9 7 14.6a5 5 0 0010 0c0-1.9-.9-3.4-2-4.6-.3 1.3-1 2.1-2 2.5.6-2.9.3-6.6-1-9.7z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+</svg>
+
+<div class="app" id="app" data-mode="idle" data-infinite="false">
+  <div class="flash" id="flash" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <button class="icon-btn" id="historyBtn" type="button" aria-label="料理紀錄"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg></button>
+    <div class="brand">
+      <svg class="ic brand-mark" aria-hidden="true"><use href="#i-flame"/></svg>
+      <h1>牛排計時</h1>
+      <span class="wake" id="wakeBadge" hidden title="螢幕常亮中"><svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg></span>
     </div>
-  </div>
+    <button class="icon-btn" id="settingsBtn" type="button" aria-label="設定"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg></button>
+  </header>
 
-  <div class="controls">
-    <button class="primary" id="startBtn">開始</button>
-    <button id="resetBtn">重設</button>
-  </div>
-
-  <section class="settings" id="settings">
-    <div class="field">
-      <label class="title" for="interval">每次間隔 <span class="value"><span id="intervalVal">20</span> 秒</span></label>
-      <input type="range" id="interval" min="15" max="30" step="1" value="20">
-      <div class="presets" id="presets">
-        <button data-sec="15">15 秒</button>
-        <button data-sec="20">20 秒</button>
-        <button data-sec="25">25 秒</button>
-        <button data-sec="30">30 秒</button>
+  <!-- 倒數圓盤：外圈每一格代表一輪，內圈是本輪的倒數進度 -->
+  <main class="stage">
+    <div class="dial" id="dial">
+      <svg class="dial-svg" viewBox="0 0 300 300" aria-hidden="true">
+        <defs>
+          <linearGradient id="gRing" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ffc45c"/>
+            <stop offset="1" stop-color="#ff5a1f"/>
+          </linearGradient>
+        </defs>
+        <g id="segments"></g>
+        <circle class="ring-track" cx="150" cy="150" r="116"/>
+        <circle class="ring-prog" id="ringProg" cx="150" cy="150" r="116" stroke="url(#gRing)" transform="rotate(-90 150 150)"/>
+        <circle class="ring-tip" id="ringTip" cx="150" cy="34" r="6.5"/>
+      </svg>
+      <div class="dial-center">
+        <div class="dial-num" id="num">15</div>
+        <svg class="done-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+        <div class="dial-sub" id="sub" role="status" aria-live="polite">準備開始</div>
+        <div class="dial-note" id="note"></div>
       </div>
+      <div class="flip-banner" id="flipBanner" aria-hidden="true">翻面!</div>
     </div>
+  </main>
 
-    <div class="field">
-      <label class="title">循環次數</label>
-      <label class="check"><input type="checkbox" id="infinite" checked> 無限循環（手動停止）</label>
-      <div class="row" style="margin-top:10px">
-        <div class="stepper" id="roundsStepper">
-          <button type="button" id="roundsMinus" aria-label="減少">−</button>
-          <input type="number" id="rounds" min="1" max="99" value="8" inputmode="numeric">
-          <button type="button" id="roundsPlus" aria-label="增加">＋</button>
+  <!-- 計時中的資訊列 -->
+  <div class="fold on-active"><div class="fold-in">
+    <section class="stats" aria-label="計時資訊">
+      <div class="stat"><span class="stat-label">已過</span><span class="stat-value" id="statElapsed">0:00</span></div>
+      <div class="stat"><span class="stat-label">已完成</span><span class="stat-value" id="statDone">0 輪</span></div>
+      <div class="stat"><span class="stat-label">剩餘</span><span class="stat-value" id="statLeft">5:00</span></div>
+    </section>
+  </div></div>
+
+  <!-- 待機時的快速設定 -->
+  <div class="fold on-idle"><div class="fold-in">
+    <section class="quick card" aria-label="計時設定">
+      <div class="q-row">
+        <span class="q-label">間隔</span>
+        <div class="stepper">
+          <button class="step" id="intMinus" type="button" aria-label="間隔減少一秒">−</button>
+          <span class="step-val"><b id="intVal">15</b><small>秒</small></span>
+          <button class="step" id="intPlus" type="button" aria-label="間隔增加一秒">＋</button>
         </div>
-        <span class="hint" id="totalHint"></span>
+      </div>
+      <div class="q-row">
+        <span class="q-label">輪數</span>
+        <button class="pill" id="infBtn" type="button" aria-pressed="false">∞ 無限</button>
+        <div class="stepper" id="rndStepper">
+          <button class="step" id="rndMinus" type="button" aria-label="減少一輪">−</button>
+          <span class="step-val"><b id="rndVal">20</b><small>輪</small></span>
+          <button class="step" id="rndPlus" type="button" aria-label="增加一輪">＋</button>
+        </div>
+      </div>
+      <p class="q-total" id="totalHint">總時間 5:00</p>
+    </section>
+  </div></div>
+
+  <footer class="controls">
+    <div class="ctl-main">
+      <button class="btn ghost adj" id="minusRound" type="button" data-show="running" aria-label="減少一輪">−1<small>輪</small></button>
+      <button class="btn primary xl" id="startBtn" type="button" data-show="idle">開始</button>
+      <button class="btn primary xl" id="pauseBtn" type="button" data-show="running">暫停</button>
+      <button class="btn primary xl" id="resumeBtn" type="button" data-show="paused">繼續</button>
+      <button class="btn primary xl" id="againBtn" type="button" data-show="done">再煎一塊</button>
+      <button class="btn ghost adj" id="plusRound" type="button" data-show="running" aria-label="增加一輪">+1<small>輪</small></button>
+    </div>
+    <div class="fold on-active"><div class="fold-in">
+      <div class="ctl-sub">
+        <button class="btn ghost" id="endBtn" type="button" data-show="running">結束</button>
+        <button class="btn ghost" id="endPausedBtn" type="button" data-show="paused">結束並記錄</button>
+        <button class="btn ghost danger" id="discardBtn" type="button" data-show="paused">放棄</button>
+        <button class="btn ghost" id="logBtn" type="button" data-show="done">填寫紀錄</button>
+        <button class="btn ghost" id="backBtn" type="button" data-show="done">返回</button>
+      </div>
+    </div></div>
+  </footer>
+</div>
+
+<!-- ===== 設定 ===== -->
+<div class="sheet full" id="settingsSheet" hidden role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+  <div class="sheet-backdrop" data-close></div>
+  <div class="sheet-panel">
+    <div class="sheet-head">
+      <h2 id="settingsTitle">設定</h2>
+      <button class="btn small" type="button" data-close>完成</button>
+    </div>
+    <div class="sheet-body">
+      <section class="group">
+        <h3>每輪提示方式</h3>
+        <div class="segctl" id="modeSeg" role="radiogroup" aria-label="每輪提示方式">
+          <button type="button" role="radio" data-mode="cue">提示聲</button>
+          <button type="button" role="radio" data-mode="voice">語音</button>
+          <button type="button" role="radio" data-mode="both">兩者</button>
+        </div>
+        <p class="hint" id="modeHint"></p>
+      </section>
+
+      <section class="group">
+        <h3>提示聲</h3>
+        <div class="opts" id="cueList" role="radiogroup" aria-label="提示聲音效"></div>
+        <div class="field">
+          <div class="field-head"><label for="cueVol">提示聲與結束音樂音量</label><output id="cueVolVal" for="cueVol">100%</output></div>
+          <input type="range" id="cueVol" min="0" max="100" step="5" value="100">
+        </div>
+        <div class="row">
+          <div class="row-text"><b>最後 3 秒預告音</b><small>每輪結束前 3、2、1 秒各響一聲</small></div>
+          <button class="switch" id="swPrewarn" type="button" role="switch" aria-checked="true" aria-label="最後 3 秒預告音"></button>
+        </div>
+      </section>
+
+      <section class="group">
+        <h3>語音播報</h3>
+        <div class="field">
+          <div class="field-head"><label for="voiceVol">語音音量</label><output id="voiceVolVal" for="voiceVol">100%</output></div>
+          <input type="range" id="voiceVol" min="0" max="100" step="5" value="100">
+        </div>
+        <div class="row" id="voiceRow" hidden>
+          <div class="row-text"><b>語音人聲</b></div>
+          <select id="voiceSel" aria-label="語音人聲"></select>
+        </div>
+        <button class="btn ghost wide" id="voiceTest" type="button"><svg class="ic" aria-hidden="true"><use href="#i-speaker"/></svg>試聽語音</button>
+        <p class="hint warn" id="voiceHint" hidden></p>
+      </section>
+
+      <section class="group">
+        <h3>結束音樂</h3>
+        <div class="opts" id="finishList" role="radiogroup" aria-label="結束音樂"></div>
+        <p class="hint">全部輪數完成時播放一次。點選即可試聽。</p>
+      </section>
+
+      <section class="group">
+        <h3>其他</h3>
+        <div class="row" id="mutedRow" hidden>
+          <div class="row-text"><b>靜音模式下仍發出聲音</b><small>開啟時，計時器發聲會中斷其他 App 正在播放的音樂</small></div>
+          <button class="switch" id="swMuted" type="button" role="switch" aria-checked="true" aria-label="靜音模式下仍發出聲音"></button>
+        </div>
+        <div class="row">
+          <div class="row-text"><b>自動記錄每次料理</b><small>計時結束後自動存一筆，評分可以之後再補</small></div>
+          <button class="switch" id="swAutoLog" type="button" role="switch" aria-checked="true" aria-label="自動記錄每次料理"></button>
+        </div>
+      </section>
+
+      <p class="about" id="about">計時中會讓螢幕保持常亮。設定與紀錄只存在這台裝置。</p>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 料理紀錄 ===== -->
+<div class="sheet full" id="historySheet" hidden role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+  <div class="sheet-backdrop" data-close></div>
+  <div class="sheet-panel">
+    <div class="sheet-head">
+      <h2 id="historyTitle">料理紀錄 <small id="histCount"></small></h2>
+      <button class="btn small" type="button" data-close>完成</button>
+    </div>
+    <div class="sheet-body">
+      <section class="best" id="bestCard" hidden>
+        <h3>評分最高的設定</h3>
+        <div class="best-list" id="bestList"></div>
+        <p class="hint">依「部位＋厚度」找出你評分最高的那一次，點一下可套用到計時器。</p>
+      </section>
+      <div class="recs" id="histList"></div>
+      <div class="empty" id="histEmpty">
+        <p><b>還沒有紀錄</b></p>
+        <p>計時結束後會自動存下一筆，<br>再補上部位、厚度與評分，<br>累積幾次就能找出最適合自己的翻面節奏。</p>
+      </div>
+      <div class="tools" id="histTools">
+        <button class="btn ghost" id="csvBtn" type="button">匯出 CSV（Excel）</button>
+        <button class="btn ghost" id="backupBtn" type="button">備份</button>
+        <button class="btn ghost" id="restoreBtn" type="button">還原</button>
+        <input type="file" id="restoreFile" accept="application/json,.json" hidden>
       </div>
     </div>
+  </div>
+</div>
 
-    <div class="field">
-      <label class="check"><input type="checkbox" id="prewarn" checked> 最後 3 秒短促預告音</label>
+<!-- ===== 編輯一筆紀錄 ===== -->
+<div class="sheet" id="editorSheet" hidden role="dialog" aria-modal="true" aria-labelledby="editorTitle">
+  <div class="sheet-backdrop" data-close></div>
+  <div class="sheet-panel">
+    <div class="sheet-head">
+      <h2 id="editorTitle">這次的牛排</h2>
+      <button class="btn small" type="button" data-close>取消</button>
     </div>
+    <div class="sheet-body">
+      <p class="ed-summary" id="edSummary"></p>
 
-    <p class="hint">提示：按下「開始」才會啟用聲音（瀏覽器規定）。iPhone 請關閉靜音開關。計時中會嘗試讓螢幕保持常亮。</p>
-  </section>
-</main>
+      <div class="field">
+        <div class="field-head"><span>部位</span></div>
+        <div class="chips" id="edCuts"></div>
+        <input type="text" class="text-input" id="edCutCustom" maxlength="20" placeholder="輸入部位名稱" autocomplete="off" hidden>
+      </div>
 
-<script>
-(() => {
-  'use strict';
+      <div class="field">
+        <div class="field-head"><span>厚度</span></div>
+        <div class="stepper inline">
+          <button class="step" id="edThickMinus" type="button" aria-label="厚度減少">−</button>
+          <span class="step-val"><b id="edThick">—</b><small>公分</small></span>
+          <button class="step" id="edThickPlus" type="button" aria-label="厚度增加">＋</button>
+        </div>
+      </div>
 
-  // ---------- DOM ----------
-  const $ = id => document.getElementById(id);
-  const el = {
-    seconds: $('seconds'), round: $('round'), status: $('status'), progress: $('progress'),
-    startBtn: $('startBtn'), resetBtn: $('resetBtn'), settings: $('settings'),
-    interval: $('interval'), intervalVal: $('intervalVal'), presets: $('presets'),
-    infinite: $('infinite'), rounds: $('rounds'), roundsMinus: $('roundsMinus'),
-    roundsPlus: $('roundsPlus'), roundsStepper: $('roundsStepper'), totalHint: $('totalHint'),
-    prewarn: $('prewarn'),
-  };
+      <div class="field">
+        <div class="field-head"><span>成品熟度</span></div>
+        <div class="chips" id="edDoneness"></div>
+      </div>
 
-  const R = 88;
-  const CIRC = 2 * Math.PI * R;
-  el.progress.style.strokeDasharray = CIRC;
+      <div class="field">
+        <div class="field-head"><span>評分</span></div>
+        <div class="stars" id="edStars" role="radiogroup" aria-label="評分"></div>
+      </div>
 
-  // ---------- 設定（存在瀏覽器，下次打開沿用） ----------
-  const STORE_KEY = 'steak-timer-settings';
-  function loadSettings() {
-    try {
-      const s = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
-      if (s.interval >= 15 && s.interval <= 30) el.interval.value = s.interval;
-      if (s.rounds >= 1 && s.rounds <= 99) el.rounds.value = s.rounds;
-      if (typeof s.infinite === 'boolean') el.infinite.checked = s.infinite;
-      if (typeof s.prewarn === 'boolean') el.prewarn.checked = s.prewarn;
-    } catch (_) { /* 無痕模式等情況讀不到，就用預設值 */ }
-  }
-  function saveSettings() {
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({
-        interval: getInterval(), rounds: getRounds(),
-        infinite: el.infinite.checked, prewarn: el.prewarn.checked,
-      }));
-    } catch (_) {}
-  }
+      <div class="field">
+        <div class="field-head"><label for="edNote">備註</label></div>
+        <textarea class="text-input" id="edNote" rows="2" maxlength="300" placeholder="例如：鑄鐵鍋、大火、回溫 30 分鐘"></textarea>
+      </div>
 
-  const getInterval = () => Number(el.interval.value);
-  const getRounds = () => Math.min(99, Math.max(1, Math.round(Number(el.rounds.value) || 1)));
+      <button class="btn primary wide" id="edSave" type="button">儲存</button>
+      <div class="ed-actions">
+        <button class="btn ghost" id="edApply" type="button">套用這次的設定</button>
+        <button class="btn ghost danger" id="edDelete" type="button">刪除</button>
+      </div>
+    </div>
+  </div>
+</div>
 
-  // ---------- 聲音（Web Audio API，不需要音檔） ----------
-  let audioCtx = null;
-  function ensureAudio() {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-  }
-  function tone(freq, start, dur, vol = 0.5, type = 'square') {
-    const t = audioCtx.currentTime + start;
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = type;
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(vol, t + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(gain).connect(audioCtx.destination);
-    osc.start(t);
-    osc.stop(t + dur + 0.02);
-  }
-  const sound = {
-    tick()  { tone(880, 0, 0.08, 0.25); },                                   // 倒數 3、2、1
-    flip()  { tone(1320, 0, 0.18); tone(1320, 0.25, 0.18); tone(1760, 0.5, 0.35); }, // 翻面！
-    done()  { [0, 0.3, 0.6].forEach((s, i) => tone([1047, 1319, 1568][i], s, 0.28, 0.5, 'triangle'));
-              tone(2093, 0.9, 0.8, 0.5, 'triangle'); },                       // 全部完成
-  };
+<!-- ===== 確認對話框 ===== -->
+<div class="sheet" id="confirmSheet" hidden role="alertdialog" aria-modal="true" aria-labelledby="cfTitle">
+  <div class="sheet-backdrop"></div>
+  <div class="sheet-panel compact">
+    <div class="sheet-body">
+      <h2 id="cfTitle"></h2>
+      <p id="cfMsg"></p>
+      <button class="btn primary wide" id="cfOk" type="button"></button>
+      <button class="btn ghost wide" id="cfCancel" type="button"></button>
+    </div>
+  </div>
+</div>
 
-  // ---------- 螢幕常亮（Wake Lock API，支援的瀏覽器才有效） ----------
-  let wakeLock = null;
-  async function keepAwake() {
-    try { if ('wakeLock' in navigator && !wakeLock) {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; });
-    } } catch (_) {}
-  }
-  function releaseAwake() { if (wakeLock) { wakeLock.release(); wakeLock = null; } }
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.mode === 'running') keepAwake();
-  });
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  // ---------- 計時狀態 ----------
-  // 用「目標結束時間」計算剩餘秒數，而不是每秒減 1，避免累積誤差。
-  const state = {
-    mode: 'idle',     // idle | running | paused | done
-    round: 1,         // 目前第幾輪（從 1 開始）
-    endAt: 0,         // 本輪結束的時間點（performance.now()）
-    remainMs: 0,      // 暫停時保留的剩餘毫秒
-    lastWhole: null,  // 上次顯示的整數秒，用來判斷何時發出預告音
-    timer: null,
-  };
+<noscript><p style="padding:24px;color:#fff">這個計時器需要啟用 JavaScript 才能使用。</p></noscript>
 
-  function totalRounds() { return el.infinite.checked ? Infinity : getRounds(); }
-
-  function render(remainMs) {
-    const intervalMs = getInterval() * 1000;
-    const whole = Math.ceil(remainMs / 1000);
-    el.seconds.textContent = whole;
-    const frac = Math.max(0, Math.min(1, remainMs / intervalMs));
-    el.progress.style.strokeDashoffset = CIRC * (1 - frac);
-    const total = totalRounds();
-    el.round.textContent = total === Infinity
-      ? `第 ${state.round} 輪 · 無限循環`
-      : `第 ${state.round} / ${total} 輪`;
-  }
-
-  function flash() {
-    document.body.classList.remove('flash');
-    void document.body.offsetWidth; // 重新觸發動畫
-    document.body.classList.add('flash');
-    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
-  }
-
-  function loop() {
-    const now = performance.now();
-    let remain = state.endAt - now;
-
-    if (remain <= 0) {
-      // 一輪結束
-      if (state.round >= totalRounds()) return finish();
-      sound.flip();
-      flash();
-      el.status.textContent = `翻面！（已翻 ${state.round} 次）`;
-      state.round += 1;
-      // 從原本的結束點往後接，不從 now 起算，長時間使用也不會越拖越慢
-      state.endAt += getInterval() * 1000;
-      if (state.endAt <= now) state.endAt = now + getInterval() * 1000; // 分頁被暫停很久的保護
-      remain = state.endAt - now;
-      state.lastWhole = null;
-    }
-
-    const whole = Math.ceil(remain / 1000);
-    if (el.prewarn.checked && whole !== state.lastWhole && whole >= 1 && whole <= 3) sound.tick();
-    state.lastWhole = whole;
-    render(remain);
-  }
-
-  function start() {
-    ensureAudio();
-    if (state.mode === 'idle' || state.mode === 'done') {
-      state.round = 1;
-      state.endAt = performance.now() + getInterval() * 1000;
-      el.status.textContent = '下鍋！';
-      document.body.classList.remove('done');
-    } else if (state.mode === 'paused') {
-      state.endAt = performance.now() + state.remainMs;
-      el.status.textContent = '';
-    }
-    state.lastWhole = null;
-    state.mode = 'running';
-    clearInterval(state.timer);
-    state.timer = setInterval(loop, 100);
-    loop();
-    keepAwake();
-    updateUI();
-  }
-
-  function pause() {
-    state.remainMs = Math.max(0, state.endAt - performance.now());
-    state.mode = 'paused';
-    clearInterval(state.timer);
-    el.status.textContent = '已暫停';
-    releaseAwake();
-    updateUI();
-  }
-
-  function finish() {
-    clearInterval(state.timer);
-    state.mode = 'done';
-    sound.done();
-    flash();
-    render(0);
-    el.seconds.textContent = '✓';
-    el.status.textContent = `完成！共 ${state.round} 輪，可以起鍋靜置了`;
-    document.body.classList.add('done');
-    releaseAwake();
-    updateUI();
-  }
-
-  function reset() {
-    clearInterval(state.timer);
-    state.mode = 'idle';
-    state.round = 1;
-    el.status.textContent = '';
-    document.body.classList.remove('done');
-    render(getInterval() * 1000);
-    el.round.textContent = '準備開始';
-    releaseAwake();
-    updateUI();
-  }
-
-  function updateUI() {
-    const running = state.mode === 'running';
-    el.startBtn.textContent = running ? '暫停' : state.mode === 'paused' ? '繼續' : state.mode === 'done' ? '再來一次' : '開始';
-    // 計時中/暫停中鎖住設定，避免中途改間隔造成混亂
-    el.settings.classList.toggle('locked', state.mode === 'running' || state.mode === 'paused');
-    el.intervalVal.textContent = getInterval();
-    [...el.presets.children].forEach(b => b.classList.toggle('active', Number(b.dataset.sec) === getInterval()));
-    const inf = el.infinite.checked;
-    el.roundsStepper.style.opacity = inf ? .4 : 1;
-    [el.rounds, el.roundsMinus, el.roundsPlus].forEach(x => x.disabled = inf);
-    if (inf) {
-      el.totalHint.textContent = '';
-    } else {
-      const sec = getInterval() * getRounds();
-      el.totalHint.textContent = `總時間約 ${Math.floor(sec / 60)} 分 ${sec % 60} 秒`;
-    }
-  }
-
-  function onSettingChange() {
-    el.rounds.value = getRounds();
-    saveSettings();
-    if (state.mode === 'idle' || state.mode === 'done') reset(); else updateUI();
-  }
-
-  // ---------- 事件 ----------
-  el.startBtn.addEventListener('click', () => state.mode === 'running' ? pause() : start());
-  el.resetBtn.addEventListener('click', reset);
-  el.interval.addEventListener('input', onSettingChange);
-  el.presets.addEventListener('click', e => {
-    const sec = e.target.dataset && e.target.dataset.sec;
-    if (sec) { el.interval.value = sec; onSettingChange(); }
-  });
-  el.infinite.addEventListener('change', onSettingChange);
-  el.prewarn.addEventListener('change', saveSettings);
-  el.rounds.addEventListener('change', onSettingChange);
-  el.roundsMinus.addEventListener('click', () => { el.rounds.value = getRounds() - 1; onSettingChange(); });
-  el.roundsPlus.addEventListener('click', () => { el.rounds.value = getRounds() + 1; onSettingChange(); });
-  document.addEventListener('keydown', e => {
-    if (e.code === 'Space' && e.target.tagName !== 'INPUT') { e.preventDefault(); el.startBtn.click(); }
-  });
-
-  loadSettings();
-  reset();
-
-  // 註冊 Service Worker（離線可用、可加到主畫面）；直接開本機檔案時不支援，略過即可
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
-  }
-})();
-</script>
+<script src="js/store.js"></script>
+<script src="js/sounds.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/app.js"></script>
 </body>
 </html>
