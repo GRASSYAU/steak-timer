@@ -139,6 +139,7 @@
           <button type="button" role="radio" data-mode="both">兩者</button>
         </div>
         <p class="hint" id="modeHint"></p>
+        <p class="hint warn" id="muteHint" hidden></p>
       </section>
 
       <section class="group">
@@ -184,6 +185,17 @@
           <div class="row-text"><b>自動記錄每次料理</b><small>計時結束後自動存一筆，評分可以之後再補</small></div>
           <button class="switch" id="swAutoLog" type="button" role="switch" aria-checked="true" aria-label="自動記錄每次料理"></button>
         </div>
+      </section>
+
+      <section class="group">
+        <h3>聲音檢查</h3>
+        <button class="btn ghost wide" id="cueTest" type="button"><svg class="ic" aria-hidden="true"><use href="#i-speaker"/></svg>測試提示聲</button>
+        <p class="hint">按了沒有聲音？請確認手機沒有開靜音模式，並用側邊按鍵把音量調大。</p>
+        <details class="diag" id="diag">
+          <summary>診斷資訊</summary>
+          <pre id="diagText"></pre>
+          <button class="btn ghost wide" id="diagCopy" type="button">複製診斷資訊</button>
+        </details>
       </section>
 
       <p class="about" id="about">計時中會讓螢幕保持常亮。設定與紀錄只存在這台裝置。</p>

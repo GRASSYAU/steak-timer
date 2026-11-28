@@ -23,6 +23,9 @@
   const INFINITE_LIMIT_MS = 60 * 60 * 1000;  // 無限循環的安全上限：一小時後自動結束，避免忘記關
   const PAUSE_WAKE_MS = 10 * 60 * 1000;      // 暫停超過十分鐘就不再強制螢幕常亮
   const SAMPLE_TEXT = '翻面，第 1 次';
+  // iPhone／iPad（新款 iPad 會自稱是 Mac，所以多看一個「是否支援多點觸控」）
+  const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const RING_R = 116;
   const RING_C = 2 * Math.PI * RING_R;
 
@@ -84,6 +87,7 @@
     'endBtn', 'endPausedBtn', 'discardBtn', 'logBtn', 'backBtn', 'historyBtn', 'settingsBtn', 'toast',
     'settingsSheet', 'modeSeg', 'modeHint', 'cueList', 'finishList', 'cueVol', 'cueVolVal', 'voiceVol', 'voiceVolVal',
     'voiceRow', 'voiceSel', 'voiceTest', 'voiceHint', 'swPrewarn', 'swMuted', 'mutedRow', 'swAutoLog', 'about',
+    'muteHint', 'cueTest', 'diag', 'diagText', 'diagCopy',
     'historySheet', 'histCount', 'bestCard', 'bestList', 'histList', 'histEmpty', 'csvBtn', 'backupBtn', 'restoreBtn', 'restoreFile',
     'editorSheet', 'edSummary', 'edCuts', 'edCutCustom', 'edThick', 'edThickMinus', 'edThickPlus', 'edDoneness', 'edStars', 'edNote',
     'edSave', 'edApply', 'edDelete',
@@ -224,6 +228,7 @@
     T.pausedMs = 0;
     T.roundEndAt = T.startedAt + T.interval;
     resetSched();
+    audio.note(`開始計時：每 ${S.interval} 秒 × ${S.infinite ? '無限' : S.rounds + ' 輪'}，提示方式 ${S.mode}`);
     setMode('running');
     audio.startSignal();
   }
@@ -236,6 +241,7 @@
     audio.stop(); // 連同已經預排、還沒響的聲音一起取消
     audio.cancelSpeech();
     resetSched();
+    audio.note('暫停');
     setMode('paused');
   }
 
@@ -246,6 +252,7 @@
     T.pausedMs += now - T.pausedAt;
     T.roundEndAt = now + T.remainMs;
     resetSched();
+    audio.note('繼續');
     setMode('running');
   }
 
@@ -272,6 +279,7 @@
   /** 每 50 毫秒執行一次：檢查是否跨過一輪的邊界，並預排接下來的聲音 */
   function tick() {
     if (T.mode !== 'running') return;
+    audio.keepAlive(); // 提示聲的管道若被系統中斷（例如語音播報、來電），在這裡自動恢復
     const now = Date.now();
     let crossed = 0;
     let hadCue = false;
@@ -355,6 +363,7 @@
     const roundsDone = auto ? T.total : T.round - 1;
     const activeMs = auto ? T.total * T.interval : (T.round - 1) * T.interval + (T.interval - remain);
     const pausedMs = T.pausedMs + (T.mode === 'paused' ? now - T.pausedAt : 0);
+    audio.note(auto ? `計時完成，共 ${roundsDone} 輪` : `手動結束，完成 ${roundsDone} 輪`);
 
     if (auto) {
       if (!T.sched.boundary) {
@@ -602,7 +611,10 @@
     openSheets.splice(i, 1);
     sheet.classList.remove('open');
     if (document.activeElement && sheet.contains(document.activeElement)) document.activeElement.blur();
-    if (sheet === el.settingsSheet) audio.stopPreview();
+    if (sheet === el.settingsSheet) {
+      audio.stopPreview();
+      clearInterval(diagTimer);
+    }
     if (sheet === el.confirmSheet) settleConfirm(false);
     setTimeout(() => {
       if (!sheet.classList.contains('open')) sheet.hidden = true;
@@ -699,7 +711,25 @@
     setSwitch(el.swPrewarn, S.prewarn);
     setSwitch(el.swMuted, S.playWhenMuted);
     setSwitch(el.swAutoLog, S.autoLog);
+    const hint = muteHintText();
+    el.muteHint.textContent = hint;
+    el.muteHint.hidden = !hint;
     syncVoices();
+    paintDiag();
+  }
+
+  /** iPhone 上，目前的設定在「手機靜音模式」下會不會聽不到提示聲？會的話回傳要顯示的提醒 */
+  function muteHintText() {
+    if (!IS_IOS) return '';
+    // playback＝不受靜音模式影響；其他情況（關閉了該選項，或這台裝置不支援設定）都會被靜音模式擋掉
+    if (audio.sessionType() === 'playback') return '';
+    return '手機開著靜音模式時，聽不到提示聲與結束音樂。';
+  }
+
+  // ---------- 聲音檢查 ----------
+  let diagTimer = 0;
+  function paintDiag() {
+    if (el.diag.open) el.diagText.textContent = audio.diagnostics();
   }
 
   function bindSwitch(btn, key, after) {
@@ -762,9 +792,27 @@
         audio.preview('tick');
       }
     });
-    bindSwitch(el.swMuted, 'playWhenMuted', () => audio.applySession());
+    bindSwitch(el.swMuted, 'playWhenMuted', () => {
+      audio.applySession();
+      syncSettings();
+    });
     bindSwitch(el.swAutoLog, 'autoLog');
     el.mutedRow.hidden = !('audioSession' in navigator); // 只有支援的裝置（iPhone）才顯示
+
+    el.cueTest.addEventListener('click', () => {
+      audio.unlock();
+      audio.preview('cue', S.cue);
+      setTimeout(paintDiag, 300);
+    });
+    el.diag.addEventListener('toggle', paintDiag);
+    el.diagCopy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(audio.diagnostics());
+        toast('已複製診斷資訊');
+      } catch (_) {
+        toast('無法複製，請直接把這個畫面截圖', 3600);
+      }
+    });
 
     audio.onvoices = syncVoices;
     syncSettings();
@@ -1044,6 +1092,8 @@
     el.settingsBtn.addEventListener('click', () => {
       syncSettings();
       openSheet(el.settingsSheet);
+      clearInterval(diagTimer);
+      diagTimer = setInterval(paintDiag, 1000); // 設定頁開著時，診斷資訊每秒更新
     });
     el.historyBtn.addEventListener('click', () => {
       renderHistory();

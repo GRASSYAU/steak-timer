@@ -1,5 +1,11 @@
 /* 離線與 Service Worker 測試：模擬從舊版升級、斷網後重新開啟 */
+const fs = require('fs');
+const path = require('path');
 const { chromium } = require('playwright');
+
+// 直接讀 sw.js 裡的版本號，之後改版不必回頭改測試
+const VERSION = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8').match(/const VERSION = '([^']+)'/)[1];
+const OLD_VERSION = 'steak-timer-v0';
 (async () => {
   const b = await chromium.launch();
   const ctx = await b.newContext({ viewport: { width: 393, height: 852 } });
@@ -10,16 +16,16 @@ const { chromium } = require('playwright');
   // 模擬已安裝舊版（v1）的手機：先在同一個網站放一個舊快取，再載入 App
   // （先開 manifest 這個不會註冊 Service Worker 的網址，確保舊快取一定比新版 Service Worker 早存在）
   await p.goto(URL + 'manifest.webmanifest');
-  await p.evaluate(async () => { const c = await caches.open('steak-timer-v1'); await c.put('./old.txt', new Response('old')); });
+  await p.evaluate(async () => { const c = await caches.open('steak-timer-v0'); await c.put('./old.txt', new Response('old')); });
   await p.goto(URL);
   await p.evaluate(() => navigator.serviceWorker.ready);
   await p.reload(); await p.waitForTimeout(2200);
   ok(await p.evaluate(() => !!navigator.serviceWorker.controller), 'Service Worker 已接管頁面');
   const keys = await p.evaluate(() => caches.keys());
-  ok(keys.join() === 'steak-timer-v2', '只留下新版快取，舊版已清除', keys);
-  const cached = await p.evaluate(async () => (await (await caches.open('steak-timer-v2')).keys()).map(r => new URL(r.url).pathname.replace('/steak-timer', '')).sort());
+  ok(keys.join() === VERSION && !keys.includes(OLD_VERSION), '只留下新版快取，舊版已清除', keys);
+  const cached = await p.evaluate(async (v) => (await (await caches.open(v)).keys()).map(r => new URL(r.url).pathname.replace('/steak-timer', '')).sort(), VERSION);
   ok(['/', '/index.html', '/style.css', '/js/store.js', '/js/sounds.js', '/js/audio.js', '/js/app.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'].every(f => cached.includes(f)), '所有檔案都已快取', cached);
-  ok((await p.textContent('#about')).startsWith('版本 v2'), '設定頁顯示版本', await p.textContent('#about'));
+  ok((await p.textContent('#about')).startsWith('版本 ' + VERSION.replace('steak-timer-', '')), '設定頁顯示版本', await p.textContent('#about'));
   const man = await p.evaluate(async () => (await fetch('manifest.webmanifest')).json());
   ok(man.display === 'standalone' && man.start_url === './' && man.icons.length === 2, 'manifest 正確');
   // 離線

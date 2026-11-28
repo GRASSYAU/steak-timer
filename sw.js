@@ -7,7 +7,7 @@
  *   版本變了，瀏覽器才會重新下載整份離線快取，並清掉舊版。設定頁最下方會顯示目前版本。
  * ★ 新增檔案時，記得把路徑加進 FILES，離線時才讀得到。
  */
-const VERSION = 'steak-timer-v2';
+const VERSION = 'steak-timer-v3';
 
 const FILES = [
   './',

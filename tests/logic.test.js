@@ -15,20 +15,23 @@ const FAKE_SPEECH = () => {
   Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
     speaking: false, pending: false,
     getVoices() { return [{ name: '美佳', lang: 'zh-TW', voiceURI: 'meijia', default: true }, { name: 'Eddy', lang: 'zh-TW', voiceURI: 'eddy' }, { name: 'Sin-ji', lang: 'zh-HK', voiceURI: 'sinji' }]; },
-    speak(u) { window.__spoken.push({ text: u.text, vol: u.volume, lang: u.lang, voice: u.voice && u.voice.name, at: Date.now() - window.__t0 }); },
+    speak(u) {
+      window.__spoken.push({ text: u.text, vol: u.volume, lang: u.lang, voice: u.voice && u.voice.name, at: Date.now() - window.__t0 });
+      if (!window.__noEnd) setTimeout(() => { if (u.onend) u.onend({}); }, 400); // 模擬這句話講了 0.4 秒
+    },
     cancel() {}, addEventListener() {},
   } });
 };
 const SPY = () => {
   const A = window.SteakTimer.audio; window.__ev = []; window.__t0 = Date.now();
-  ['cue', 'tick', 'finish', 'startSignal', 'endSignal', 'stop', 'preview'].forEach((k) => {
+  ['cue', 'tick', 'finish', 'blip', 'startSignal', 'endSignal', 'stop', 'preview'].forEach((k) => {
     const orig = A[k];
     A[k] = function (...a) { window.__ev.push({ k, d: typeof a[0] === 'number' ? a[0] : 0, a: a.slice(0, 2), at: Date.now() - window.__t0 }); return orig.apply(A, a); };
   });
 };
 
-async function open(browser, init) {
-  const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, hasTouch: false });
+async function open(browser, init, opts = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, hasTouch: false, userAgent: opts.userAgent, permissions: opts.permissions });
   const page = await ctx.newPage(); page.setDefaultTimeout(8000);
   page.errs = [];
   page.on('pageerror', (e) => page.errs.push(e.message));
@@ -36,7 +39,7 @@ async function open(browser, init) {
   await page.clock.install({ time: new Date('2026-11-28T18:00:00') });
   await page.addInitScript(FAKE_SPEECH);
   if (init) await page.addInitScript(init);
-  await page.goto(URL);
+  await page.goto(URL + (opts.query || ''));
   await page.clock.pauseAt(new Date('2026-11-28T18:00:10')); // 之後時間只會因 run / jump 前進
   // 測試工具每觸發一次計時器約需 4ms，所以把畫面重畫降到每 200ms 一次（只影響測試速度，不影響計時邏輯）
   await page.evaluate(() => { window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 200); });
@@ -71,7 +74,9 @@ const jump = async (p, ms) => { await p.clock.fastForward(ms); p.t += ms; };
   ok((await ev(p, 'startSignal')).length === 1, 'startSignal');
   ok((await spoken(p))[0]?.text === '開始' && (await spoken(p))[0].lang === 'zh-TW', '語音「開始」', await spoken(p));
   ok(await p.isVisible('#pauseBtn') && await p.isVisible('#minusRound') && await p.isVisible('#endBtn'), '計時中按鈕');
+  ok((await ev(p, 'blip')).length === 0, '語音「開始」還在講時不響短音');
   await runTo(p, 7010);
+  ok((await ev(p, 'blip')).length === 1 && near((await ev(p, 'blip'))[0].at, 600, 5), '「開始」講完才響短音', await ev(p, 'blip'));
   ok(await text(p, 'num') === '8', '7 秒後顯示 8', await text(p, 'num'));
   ok(await text(p, 'statElapsed') === '0:07' && await text(p, 'statLeft') === '4:53', '已過/剩餘', [await text(p, 'statElapsed'), await text(p, 'statLeft')]);
   await runTo(p, 14990);
@@ -128,7 +133,9 @@ const jump = async (p, ms) => { await p.clock.fastForward(ms); p.t += ms; };
   console.log('T4 計時中增減輪數');
   p = await open(browser, () => localStorage.setItem('steak-timer:v2:settings', JSON.stringify({ rounds: 3, mode: 'cue' })));
   ok(await text(p, 'rndVal') === '3', '讀到已存設定');
-  await p.click('#startBtn'); await runTo(p, 31000);
+  await p.click('#startBtn');
+  ok((await ev(p, 'blip')).length === 1 && (await ev(p, 'blip'))[0].at === 0, '純提示聲模式：按開始立刻響短音', await ev(p, 'blip'));
+  await runTo(p, 31000);
   ok((await st(p)).round === 3, '第 3 輪');
   ok(await p.isDisabled('#minusRound'), '最後一輪不能再減');
   await p.click('#plusRound'); ok((await st(p)).total === 4 && await p.locator('#segments path').count() === 4, '+1 → 4 輪');
@@ -347,6 +354,128 @@ const jump = async (p, ms) => { await p.clock.fastForward(ms); p.t += ms; };
   await p.setInputFiles('#restoreFile', { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('這不是 JSON') });
   await p.waitForFunction(() => document.getElementById('toast').textContent.includes('不是有效的備份檔'));
   ok(await p.locator('#histList .rec').count() === 3, '無效檔案不影響現有紀錄');
+  ok(p.errs.length === 0, '無錯誤', p.errs); await p.context().close();
+
+  console.log('T12 iPhone 輸出模式與靜音提醒');
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+  const FAKE_SESSION = () => {
+    // 模擬 iPhone 才有的 navigator.audioSession，記錄程式把輸出模式設成什麼
+    const session = { state: 'inactive', addEventListener() {} };
+    let type = 'auto';
+    Object.defineProperty(session, 'type', { get: () => type, set: (v) => { type = v; } });
+    Object.defineProperty(Navigator.prototype, 'audioSession', { configurable: true, get: () => session });
+  };
+  const sessionNow = (pg) => pg.evaluate(() => navigator.audioSession.type);
+  p = await open(browser, FAKE_SESSION, { userAgent: IPHONE });
+  ok(await sessionNow(p) === 'auto', '按下按鈕前不更動輸出模式');
+  await p.click('#startBtn');
+  ok(await sessionNow(p) === 'playback', '預設：不受靜音模式影響的 playback', await sessionNow(p));
+  await p.click('#pauseBtn');
+  await p.click('#settingsBtn'); await run(p, 500);
+  ok(await p.isVisible('#mutedRow') && !(await p.isVisible('#muteHint')), '顯示「靜音模式下仍發出聲音」，預設不需要提醒');
+  await p.click('#swMuted');
+  ok(await sessionNow(p) === 'ambient' && await p.isVisible('#muteHint') && (await text(p, 'muteHint')).includes('手機開著靜音模式時'), '關閉後改用 ambient 並顯示提醒', [await sessionNow(p), await text(p, 'muteHint')]);
+  await p.click('#modeSeg [data-mode=cue]');
+  ok(await sessionNow(p) === 'ambient', '切換提示方式不影響輸出模式');
+  await p.click('#swMuted');
+  ok(await sessionNow(p) === 'playback' && !(await p.isVisible('#muteHint')), '再打開 → playback，提醒消失');
+  ok(p.errs.length === 0, '無錯誤', p.errs); await p.context().close();
+  // 網址參數可強制指定（除錯用）；非 iPhone 不顯示提醒
+  p = await open(browser, FAKE_SESSION, { query: '?session=ambient' });
+  await p.click('#startBtn');
+  ok(await sessionNow(p) === 'ambient', '網址 ?session=ambient 可強制指定', await sessionNow(p));
+  await p.click('#pauseBtn'); await p.click('#settingsBtn'); await run(p, 500);
+  ok(!(await p.isVisible('#muteHint')), '非 iPhone 不顯示靜音提醒');
+  ok(p.errs.length === 0, '無錯誤', p.errs); await p.context().close();
+
+  console.log('T13 聲音檢查與診斷資訊');
+  p = await open(browser, null, { permissions: ['clipboard-read', 'clipboard-write'] });
+  await p.click('#settingsBtn'); await run(p, 500);
+  ok(!(await p.isVisible('#muteHint')) && !(await p.isVisible('#mutedRow')), '不支援的裝置不顯示靜音相關選項');
+  await p.click('#diag summary');
+  await p.waitForFunction(() => document.getElementById('diagText').textContent.length > 0);
+  ok((await text(p, 'diagText')).includes('音訊：尚未啟用'), '尚未啟用時的診斷', (await text(p, 'diagText')).slice(0, 60));
+  await p.click('#cueTest');
+  ok((await ev(p, 'preview')).slice(-1)[0].a.join() === 'cue,beep', '測試提示聲');
+  await p.waitForFunction(() => window.SteakTimer.audio.diagnostics().includes('音訊狀態 → running'));
+  await run(p, 1100);
+  let diag = await text(p, 'diagText');
+  ok(/音訊：running，\d+ Hz/.test(diag) && diag.includes('試聽 beep') && diag.includes('設定：both／beep／fanfare'), '診斷資訊內容', diag.slice(0, 300));
+  await p.click('#diagCopy'); await p.waitForFunction(() => document.getElementById('toast').textContent.length > 0);
+  const toastText = await text(p, 'toast');
+  if (toastText.includes('已複製')) ok((await p.evaluate(() => navigator.clipboard.readText())).includes('── 紀錄'), '複製診斷資訊到剪貼簿');
+  else ok(toastText.includes('截圖'), '無法複製時提示截圖', toastText);
+  await p.keyboard.press('Escape'); await run(p, 500);
+  await p.click('#startBtn'); await run(p, 16300); await p.click('#pauseBtn');
+  diag = await p.evaluate(() => window.SteakTimer.audio.diagnostics());
+  const order = ['開始計時：每 15 秒 × 20 輪，提示方式 both', '語音「開始」', '語音結束', '開始短音', '提示聲 beep', '語音「翻面，第 1 次」', '語音結束', '暫停'];
+  let at = -1; const inOrder = order.every((s) => { at = diag.indexOf(s, at + 1); return at >= 0; });
+  ok(inOrder, '診斷紀錄依序記下完整的事件', diag.split('\n').slice(7));
+  ok(p.errs.length === 0, '無錯誤', p.errs); await p.context().close();
+
+  console.log('T14 語音與提示聲輪流使用輸出');
+  const CAPTURE_CTX = () => {
+    // 攔截 AudioContext，讓測試可以觀察（與從外部暫停）提示聲的管道
+    const Real = window.AudioContext; window.__ctxs = []; window.__states = [];
+    window.AudioContext = function (...args) {
+      const c = new Real(...args); window.__ctxs.push(c);
+      c.addEventListener('statechange', () => window.__states.push(c.state));
+      return c;
+    };
+    window.AudioContext.prototype = Real.prototype;
+  };
+  const ctxIs = (pg, state) => pg.waitForFunction((s) => window.__ctxs[0] && window.__ctxs[0].state === s, state, { timeout: 4000 }).then(() => true, () => false);
+  p = await open(browser, CAPTURE_CTX);
+  await p.click('#startBtn');
+  ok(await ctxIs(p, 'suspended'), '語音「開始」期間：提示聲的管道暫停');
+  await run(p, 400); // 語音講完
+  ok((await ev(p, 'blip')).length === 0, '講完後還要等 0.2 秒才拿回輸出');
+  await run(p, 250);
+  ok(await ctxIs(p, 'running'), '語音講完：提示聲的管道重新啟動');
+  ok((await ev(p, 'blip')).length === 1, '重新啟動後才響開始短音');
+  await runTo(p, 15000 + 620 + 20);
+  ok((await ev(p, 'cue')).length === 1 && (await spoken(p)).length === 2, '第一輪：提示聲之後接語音');
+  ok(await ctxIs(p, 'suspended'), '語音「翻面」期間：再次暫停');
+  await run(p, 650);
+  ok(await ctxIs(p, 'running'), '語音講完：再次重新啟動（第二輪之後才有聲音）');
+  // 提示聲要響的時候語音還沒講完 → 提示聲優先拿回輸出
+  await runTo(p, 30000 + 620 + 20);
+  ok(await ctxIs(p, 'suspended'), '第二輪語音期間暫停');
+  await p.evaluate(() => window.SteakTimer.audio.tick(0));
+  ok(await ctxIs(p, 'running'), '語音還在講時有提示聲要響：立刻拿回輸出');
+  // 模擬被系統中斷（例如來電）：計時中會自動恢復
+  await run(p, 3000);
+  await p.evaluate(() => window.__ctxs[0].suspend());
+  ok(await ctxIs(p, 'suspended'), '已模擬系統中斷');
+  await run(p, 400);
+  ok(await ctxIs(p, 'running'), '計時中自動恢復');
+  await p.click('#pauseBtn'); await p.evaluate(() => window.__ctxs[0].suspend()); await run(p, 1500);
+  ok(await p.evaluate(() => window.__ctxs[0].state) === 'suspended', '暫停計時後不主動恢復');
+  await p.click('#resumeBtn');
+  ok(await ctxIs(p, 'running'), '按「繼續」後恢復');
+  // 管道明明在運作中，按按鈕時也會「重新接上」一次（暫停再啟動），用來救回「顯示運作中卻沒聲音」的狀況
+  await run(p, 500);
+  const before = await p.evaluate(() => window.__states.length);
+  await p.click('#pauseBtn'); await p.click('#resumeBtn');
+  await p.waitForFunction((n) => window.__states.length >= n + 2 && window.__ctxs[0].state === 'running', before, { timeout: 4000 }).then(() => ok(true, '運作中按下按鈕：重新接上輸出'), () => ok(false, '運作中按下按鈕：重新接上輸出'));
+  ok((await p.evaluate((n) => window.__states.slice(n).join(), before)) === 'suspended,running', '重新接上＝暫停一次再啟動一次', await p.evaluate((n) => window.__states.slice(n), before));
+  ok(p.errs.length === 0, '無錯誤', p.errs); await p.context().close();
+  // 保險機制：語音沒有回報「講完」
+  p = await open(browser, () => {
+    window.__noEnd = true;
+    const Real = window.AudioContext; window.__ctxs = [];
+    window.AudioContext = function (...args) { const c = new Real(...args); window.__ctxs.push(c); return c; };
+    window.AudioContext.prototype = Real.prototype;
+  });
+  await p.click('#startBtn');
+  ok(await ctxIs(p, 'suspended'), '語音期間暫停');
+  await run(p, 1000);
+  ok(await p.evaluate(() => window.__ctxs[0].state) === 'suspended', '預估的講話時間內不搶輸出');
+  await run(p, 800);
+  ok(await ctxIs(p, 'running'), '語音沒有回報講完：超過預估時間後自行恢復');
+  ok((await p.evaluate(() => window.SteakTimer.audio.diagnostics())).includes('語音沒有回報講完，自行恢復音訊'), '診斷紀錄有記下這件事');
+  await runTo(p, 15100);
+  ok((await ev(p, 'cue')).length === 1 && await p.evaluate(() => window.__ctxs[0].state) === 'running', '之後的提示聲照常');
   ok(p.errs.length === 0, '無錯誤', p.errs); await p.context().close();
 
   await browser.close();
