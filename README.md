@@ -4,7 +4,16 @@
 
 ## 使用方式
 
-直接用瀏覽器打開 `index.html` 即可，不需要安裝任何東西、不需要網路。
+- 線上版（GitHub Pages）：https://grassyau.github.io/steak-timer/
+- 手機加到主畫面就能當 App 用，第一次打開後離線也能使用：
+  - iPhone（Safari）：分享 → 加入主畫面
+  - Android（Chrome）：右上角 ⋮ → 加到主畫面／安裝應用程式
+- 也可以直接用瀏覽器打開 `index.html`（本機開啟時不支援離線與安裝）。
+
+## 更新程式後
+
+修改任何檔案後，請把 `sw.js` 裡的 `VERSION` 加 1（例如 `v1` → `v2`），
+已安裝的手機才會換成新版。
 
 ## 功能
 

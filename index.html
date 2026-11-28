@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1a1210">
 <title>牛排翻面計時器</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="牛排計時">
 <style>
   :root {
     --bg: #1a1210;
@@ -24,7 +31,7 @@
     font-family: system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
     display: flex;
     justify-content: center;
-    padding: 16px;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
     -webkit-tap-highlight-color: transparent;
   }
   main { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 16px; }
@@ -367,6 +374,11 @@
 
   loadSettings();
   reset();
+
+  // 註冊 Service Worker（離線可用、可加到主畫面）；直接開本機檔案時不支援，略過即可
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
 })();
 </script>
 </body>
