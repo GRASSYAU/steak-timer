@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a1210">
+<title>牛排翻面計時器</title>
+<style>
+  :root {
+    --bg: #1a1210;
+    --panel: #2a1d19;
+    --text: #f5ece6;
+    --muted: #b8a59b;
+    --accent: #e8572a;
+    --accent-2: #f2a541;
+    --ok: #5cb85c;
+    --ring-bg: #3a2a24;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 16px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  main { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 16px; }
+  h1 { margin: 4px 0 0; font-size: 1.3rem; text-align: center; letter-spacing: .05em; }
+
+  /* 倒數圓環 */
+  .dial { position: relative; width: min(78vw, 320px); aspect-ratio: 1; margin: 0 auto; }
+  .dial svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .dial circle { fill: none; stroke-width: 14; }
+  .dial .track { stroke: var(--ring-bg); }
+  .dial .progress { stroke: var(--accent); stroke-linecap: round; transition: stroke .2s; }
+  .dial-center {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 4px;
+  }
+  .seconds { font-size: clamp(4rem, 22vw, 6.5rem); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  .round { font-size: 1.05rem; color: var(--muted); }
+  .status { font-size: 1rem; color: var(--accent-2); min-height: 1.4em; }
+
+  body.flash { animation: flash .6s ease-out; }
+  @keyframes flash { 0% { background: var(--accent); } 100% { background: var(--bg); } }
+  body.done .progress { stroke: var(--ok); }
+
+  /* 控制按鈕 */
+  .controls { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+  button {
+    font: inherit; font-size: 1.2rem; font-weight: 600; border: 0; border-radius: 14px;
+    padding: 16px; cursor: pointer; color: var(--text); background: var(--panel);
+  }
+  button.primary { background: var(--accent); color: #fff; }
+  button:active { transform: scale(.98); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+
+  /* 設定區 */
+  .settings { background: var(--panel); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .settings.locked { opacity: .5; pointer-events: none; }
+  .field label.title { display: flex; justify-content: space-between; font-weight: 600; margin-bottom: 8px; }
+  .field .value { color: var(--accent-2); font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); height: 28px; }
+  .presets { display: flex; gap: 8px; margin-top: 8px; }
+  .presets button { flex: 1; font-size: .95rem; padding: 8px 0; background: var(--ring-bg); border-radius: 10px; }
+  .presets button.active { background: var(--accent); color: #fff; }
+  .row { display: flex; align-items: center; gap: 12px; }
+  .stepper { display: flex; align-items: center; gap: 8px; }
+  .stepper button { width: 44px; height: 44px; padding: 0; font-size: 1.4rem; background: var(--ring-bg); border-radius: 10px; }
+  .stepper input {
+    width: 64px; height: 44px; text-align: center; font: inherit; font-size: 1.2rem;
+    background: var(--bg); color: var(--text); border: 1px solid var(--ring-bg); border-radius: 10px;
+  }
+  .check { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .check input { width: 22px; height: 22px; accent-color: var(--accent); }
+  .hint { font-size: .85rem; color: var(--muted); margin: 0; line-height: 1.5; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🥩 牛排翻面計時器</h1>
+
+  <div class="dial">
+    <svg viewBox="0 0 200 200" aria-hidden="true">
+      <circle class="track" cx="100" cy="100" r="88"></circle>
+      <circle class="progress" id="progress" cx="100" cy="100" r="88"></circle>
+    </svg>
+    <div class="dial-center">
+      <div class="seconds" id="seconds" aria-live="polite">20</div>
+      <div class="round" id="round">準備開始</div>
+      <div class="status" id="status"></div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button class="primary" id="startBtn">開始</button>
+    <button id="resetBtn">重設</button>
+  </div>
+
+  <section class="settings" id="settings">
+    <div class="field">
+      <label class="title" for="interval">每次間隔 <span class="value"><span id="intervalVal">20</span> 秒</span></label>
+      <input type="range" id="interval" min="15" max="30" step="1" value="20">
+      <div class="presets" id="presets">
+        <button data-sec="15">15 秒</button>
+        <button data-sec="20">20 秒</button>
+        <button data-sec="25">25 秒</button>
+        <button data-sec="30">30 秒</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="title">循環次數</label>
+      <label class="check"><input type="checkbox" id="infinite" checked> 無限循環（手動停止）</label>
+      <div class="row" style="margin-top:10px">
+        <div class="stepper" id="roundsStepper">
+          <button type="button" id="roundsMinus" aria-label="減少">−</button>
+          <input type="number" id="rounds" min="1" max="99" value="8" inputmode="numeric">
+          <button type="button" id="roundsPlus" aria-label="增加">＋</button>
+        </div>
+        <span class="hint" id="totalHint"></span>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="check"><input type="checkbox" id="prewarn" checked> 最後 3 秒短促預告音</label>
+    </div>
+
+    <p class="hint">提示：按下「開始」才會啟用聲音（瀏覽器規定）。iPhone 請關閉靜音開關。計時中會嘗試讓螢幕保持常亮。</p>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  // ---------- DOM ----------
+  const $ = id => document.getElementById(id);
+  const el = {
+    seconds: $('seconds'), round: $('round'), status: $('status'), progress: $('progress'),
+    startBtn: $('startBtn'), resetBtn: $('resetBtn'), settings: $('settings'),
+    interval: $('interval'), intervalVal: $('intervalVal'), presets: $('presets'),
+    infinite: $('infinite'), rounds: $('rounds'), roundsMinus: $('roundsMinus'),
+    roundsPlus: $('roundsPlus'), roundsStepper: $('roundsStepper'), totalHint: $('totalHint'),
+    prewarn: $('prewarn'),
+  };
+
+  const R = 88;
+  const CIRC = 2 * Math.PI * R;
+  el.progress.style.strokeDasharray = CIRC;
+
+  // ---------- 設定（存在瀏覽器，下次打開沿用） ----------
+  const STORE_KEY = 'steak-timer-settings';
+  function loadSettings() {
+    try {
+      const s = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+      if (s.interval >= 15 && s.interval <= 30) el.interval.value = s.interval;
+      if (s.rounds >= 1 && s.rounds <= 99) el.rounds.value = s.rounds;
+      if (typeof s.infinite === 'boolean') el.infinite.checked = s.infinite;
+      if (typeof s.prewarn === 'boolean') el.prewarn.checked = s.prewarn;
+    } catch (_) { /* 無痕模式等情況讀不到，就用預設值 */ }
+  }
+  function saveSettings() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        interval: getInterval(), rounds: getRounds(),
+        infinite: el.infinite.checked, prewarn: el.prewarn.checked,
+      }));
+    } catch (_) {}
+  }
+
+  const getInterval = () => Number(el.interval.value);
+  const getRounds = () => Math.min(99, Math.max(1, Math.round(Number(el.rounds.value) || 1)));
+
+  // ---------- 聲音（Web Audio API，不需要音檔） ----------
+  let audioCtx = null;
+  function ensureAudio() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+  function tone(freq, start, dur, vol = 0.5, type = 'square') {
+    const t = audioCtx.currentTime + start;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+  }
+  const sound = {
+    tick()  { tone(880, 0, 0.08, 0.25); },                                   // 倒數 3、2、1
+    flip()  { tone(1320, 0, 0.18); tone(1320, 0.25, 0.18); tone(1760, 0.5, 0.35); }, // 翻面！
+    done()  { [0, 0.3, 0.6].forEach((s, i) => tone([1047, 1319, 1568][i], s, 0.28, 0.5, 'triangle'));
+              tone(2093, 0.9, 0.8, 0.5, 'triangle'); },                       // 全部完成
+  };
+
+  // ---------- 螢幕常亮（Wake Lock API，支援的瀏覽器才有效） ----------
+  let wakeLock = null;
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } } catch (_) {}
+  }
+  function releaseAwake() { if (wakeLock) { wakeLock.release(); wakeLock = null; } }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.mode === 'running') keepAwake();
+  });
+
+  // ---------- 計時狀態 ----------
+  // 用「目標結束時間」計算剩餘秒數，而不是每秒減 1，避免累積誤差。
+  const state = {
+    mode: 'idle',     // idle | running | paused | done
+    round: 1,         // 目前第幾輪（從 1 開始）
+    endAt: 0,         // 本輪結束的時間點（performance.now()）
+    remainMs: 0,      // 暫停時保留的剩餘毫秒
+    lastWhole: null,  // 上次顯示的整數秒，用來判斷何時發出預告音
+    timer: null,
+  };
+
+  function totalRounds() { return el.infinite.checked ? Infinity : getRounds(); }
+
+  function render(remainMs) {
+    const intervalMs = getInterval() * 1000;
+    const whole = Math.ceil(remainMs / 1000);
+    el.seconds.textContent = whole;
+    const frac = Math.max(0, Math.min(1, remainMs / intervalMs));
+    el.progress.style.strokeDashoffset = CIRC * (1 - frac);
+    const total = totalRounds();
+    el.round.textContent = total === Infinity
+      ? `第 ${state.round} 輪 · 無限循環`
+      : `第 ${state.round} / ${total} 輪`;
+  }
+
+  function flash() {
+    document.body.classList.remove('flash');
+    void document.body.offsetWidth; // 重新觸發動畫
+    document.body.classList.add('flash');
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  }
+
+  function loop() {
+    const now = performance.now();
+    let remain = state.endAt - now;
+
+    if (remain <= 0) {
+      // 一輪結束
+      if (state.round >= totalRounds()) return finish();
+      sound.flip();
+      flash();
+      el.status.textContent = `翻面！（已翻 ${state.round} 次）`;
+      state.round += 1;
+      // 從原本的結束點往後接，不從 now 起算，長時間使用也不會越拖越慢
+      state.endAt += getInterval() * 1000;
+      if (state.endAt <= now) state.endAt = now + getInterval() * 1000; // 分頁被暫停很久的保護
+      remain = state.endAt - now;
+      state.lastWhole = null;
+    }
+
+    const whole = Math.ceil(remain / 1000);
+    if (el.prewarn.checked && whole !== state.lastWhole && whole >= 1 && whole <= 3) sound.tick();
+    state.lastWhole = whole;
+    render(remain);
+  }
+
+  function start() {
+    ensureAudio();
+    if (state.mode === 'idle' || state.mode === 'done') {
+      state.round = 1;
+      state.endAt = performance.now() + getInterval() * 1000;
+      el.status.textContent = '下鍋！';
+      document.body.classList.remove('done');
+    } else if (state.mode === 'paused') {
+      state.endAt = performance.now() + state.remainMs;
+      el.status.textContent = '';
+    }
+    state.lastWhole = null;
+    state.mode = 'running';
+    clearInterval(state.timer);
+    state.timer = setInterval(loop, 100);
+    loop();
+    keepAwake();
+    updateUI();
+  }
+
+  function pause() {
+    state.remainMs = Math.max(0, state.endAt - performance.now());
+    state.mode = 'paused';
+    clearInterval(state.timer);
+    el.status.textContent = '已暫停';
+    releaseAwake();
+    updateUI();
+  }
+
+  function finish() {
+    clearInterval(state.timer);
+    state.mode = 'done';
+    sound.done();
+    flash();
+    render(0);
+    el.seconds.textContent = '✓';
+    el.status.textContent = `完成！共 ${state.round} 輪，可以起鍋靜置了`;
+    document.body.classList.add('done');
+    releaseAwake();
+    updateUI();
+  }
+
+  function reset() {
+    clearInterval(state.timer);
+    state.mode = 'idle';
+    state.round = 1;
+    el.status.textContent = '';
+    document.body.classList.remove('done');
+    render(getInterval() * 1000);
+    el.round.textContent = '準備開始';
+    releaseAwake();
+    updateUI();
+  }
+
+  function updateUI() {
+    const running = state.mode === 'running';
+    el.startBtn.textContent = running ? '暫停' : state.mode === 'paused' ? '繼續' : state.mode === 'done' ? '再來一次' : '開始';
+    // 計時中/暫停中鎖住設定，避免中途改間隔造成混亂
+    el.settings.classList.toggle('locked', state.mode === 'running' || state.mode === 'paused');
+    el.intervalVal.textContent = getInterval();
+    [...el.presets.children].forEach(b => b.classList.toggle('active', Number(b.dataset.sec) === getInterval()));
+    const inf = el.infinite.checked;
+    el.roundsStepper.style.opacity = inf ? .4 : 1;
+    [el.rounds, el.roundsMinus, el.roundsPlus].forEach(x => x.disabled = inf);
+    if (inf) {
+      el.totalHint.textContent = '';
+    } else {
+      const sec = getInterval() * getRounds();
+      el.totalHint.textContent = `總時間約 ${Math.floor(sec / 60)} 分 ${sec % 60} 秒`;
+    }
+  }
+
+  function onSettingChange() {
+    el.rounds.value = getRounds();
+    saveSettings();
+    if (state.mode === 'idle' || state.mode === 'done') reset(); else updateUI();
+  }
+
+  // ---------- 事件 ----------
+  el.startBtn.addEventListener('click', () => state.mode === 'running' ? pause() : start());
+  el.resetBtn.addEventListener('click', reset);
+  el.interval.addEventListener('input', onSettingChange);
+  el.presets.addEventListener('click', e => {
+    const sec = e.target.dataset && e.target.dataset.sec;
+    if (sec) { el.interval.value = sec; onSettingChange(); }
+  });
+  el.infinite.addEventListener('change', onSettingChange);
+  el.prewarn.addEventListener('change', saveSettings);
+  el.rounds.addEventListener('change', onSettingChange);
+  el.roundsMinus.addEventListener('click', () => { el.rounds.value = getRounds() - 1; onSettingChange(); });
+  el.roundsPlus.addEventListener('click', () => { el.rounds.value = getRounds() + 1; onSettingChange(); });
+  document.addEventListener('keydown', e => {
+    if (e.code === 'Space' && e.target.tagName !== 'INPUT') { e.preventDefault(); el.startBtn.click(); }
+  });
+
+  loadSettings();
+  reset();
+})();
+</script>
+</body>
+</html>
