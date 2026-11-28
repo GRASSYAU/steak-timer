@@ -18,11 +18,11 @@
   const SVGNS = 'http://www.w3.org/2000/svg';
 
   const TICK_MS = 50;                        // 多久檢查一次時間
-  const LOOKAHEAD_MS = 150;                  // 提前多久把聲音排進音訊時間軸
+  const LOOKAHEAD_MS = 1000;                 // 提前多久把聲音排進音訊時間軸（排得越早，越不怕手機一時忙碌）
+  const FRAME_MS = 33;                       // 圓環多久重畫一次（約每秒 30 次；畫太勤會拖慢計時檢查）
   const LATE_LIMIT_MS = 1500;                // 晚超過這麼久就不補響提示（例如螢幕鎖定後才回來）
   const INFINITE_LIMIT_MS = 60 * 60 * 1000;  // 無限循環的安全上限：一小時後自動結束，避免忘記關
   const PAUSE_WAKE_MS = 10 * 60 * 1000;      // 暫停超過十分鐘就不再強制螢幕常亮
-  const SAMPLE_TEXT = '翻面，第 1 次';
   // iPhone／iPad（新款 iPad 會自稱是 Mac，所以多看一個「是否支援多點觸控」）
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -86,7 +86,7 @@
     'startBtn', 'pauseBtn', 'resumeBtn', 'againBtn', 'minusRound', 'plusRound',
     'endBtn', 'endPausedBtn', 'discardBtn', 'logBtn', 'backBtn', 'historyBtn', 'settingsBtn', 'toast',
     'settingsSheet', 'modeSeg', 'modeHint', 'cueList', 'finishList', 'cueVol', 'cueVolVal', 'voiceVol', 'voiceVolVal',
-    'voiceRow', 'voiceSel', 'voiceTest', 'voiceHint', 'swPrewarn', 'swMuted', 'mutedRow', 'swAutoLog', 'about',
+    'voiceRow', 'voiceSeg', 'voiceTest', 'voiceHint', 'swPrewarn', 'swMuted', 'mutedRow', 'swAutoLog', 'about',
     'muteHint', 'cueTest', 'diag', 'diagText', 'diagCopy',
     'historySheet', 'histCount', 'bestCard', 'bestList', 'histList', 'histEmpty', 'csvBtn', 'backupBtn', 'restoreBtn', 'restoreFile',
     'editorSheet', 'edSummary', 'edCuts', 'edCutCustom', 'edThick', 'edThickMinus', 'edThickPlus', 'edDoneness', 'edStars', 'edNote',
@@ -118,6 +118,7 @@
     pausedAt: 0,
     pausedMs: 0,         // 累計暫停了多久
     sched: { boundary: false, ticks: 0 }, // 本輪已經預排了哪些聲音
+    stat: { lastTick: 0, maxGap: 0 },     // 量測：計時檢查實際多久跑一次（追查延遲用）
     result: null,        // 完成後的摘要
   };
 
@@ -134,6 +135,11 @@
   function resetSched() {
     T.sched.boundary = false;
     T.sched.ticks = 0;
+  }
+
+  function resetStat() {
+    T.stat.lastTick = 0;
+    T.stat.maxGap = 0;
   }
 
   /** 把設定套到待機畫面 */
@@ -222,12 +228,12 @@
     if (T.mode === 'running') return;
     audio.unlock(); // 一定要在點擊事件中呼叫，瀏覽器才允許發聲
     audio.stop();
-    audio.cancelSpeech();
     loadIdle();
     T.startedAt = Date.now();
     T.pausedMs = 0;
     T.roundEndAt = T.startedAt + T.interval;
     resetSched();
+    resetStat();
     audio.note(`開始計時：每 ${S.interval} 秒 × ${S.infinite ? '無限' : S.rounds + ' 輪'}，提示方式 ${S.mode}`);
     setMode('running');
     audio.startSignal();
@@ -239,7 +245,6 @@
     T.remainMs = clamp(T.roundEndAt - now, 0, T.interval);
     T.pausedAt = now;
     audio.stop(); // 連同已經預排、還沒響的聲音一起取消
-    audio.cancelSpeech();
     resetSched();
     audio.note('暫停');
     setMode('paused');
@@ -252,6 +257,7 @@
     T.pausedMs += now - T.pausedAt;
     T.roundEndAt = now + T.remainMs;
     resetSched();
+    resetStat();
     audio.note('繼續');
     setMode('running');
   }
@@ -264,23 +270,41 @@
       toast(delta < 0 ? '這已經是最後一輪了' : `最多 ${LIM.roundsMax} 輪`);
       return;
     }
-    const wasLast = T.round >= T.total;
     T.total = next;
-    // 如果已經替本輪排好聲音，而「是不是最後一輪」變了，就取消重排（提示聲 ↔ 結束音樂）
-    if (T.sched.boundary && wasLast !== (T.round >= T.total)) {
+    // 本輪結束時要響的聲音如果已經排好，內容可能要跟著變
+    //（提示聲 ↔ 結束音樂、語音報的「還剩幾輪」），所以取消後讓下一次檢查重排
+    if (T.sched.boundary) {
       audio.stop();
-      T.sched.boundary = false;
+      resetSched();
     }
     buildSegments();
     paint(true);
     replay(el.sub, 'pop');
   }
 
+  /** 排入「一輪結束時」要響的聲音：提示聲＋語音；如果是最後一輪，改成結束音樂＋「計時完成」。
+   *  delay＝距離那一刻還有幾秒；flipNo＝這是第幾次翻面。
+   *  全部排在同一條音訊時間軸上，所以彼此的先後與間隔是精準的，不受畫面或計時檢查影響。 */
+  function scheduleBoundary(delay, flipNo) {
+    if (flipNo >= T.total) {
+      audio.finish(delay);
+      if (voiceOn()) audio.doneVoice(delay + audio.finishDur() + 0.15);
+      return;
+    }
+    if (cueOn()) audio.cue(delay);
+    if (voiceOn()) audio.flipVoice(flipNo, T.total - flipNo, delay + (cueOn() ? audio.cueGap() : 0));
+  }
+
   /** 每 50 毫秒執行一次：檢查是否跨過一輪的邊界，並預排接下來的聲音 */
   function tick() {
     if (T.mode !== 'running') return;
-    audio.keepAlive(); // 提示聲的管道若被系統中斷（例如語音播報、來電），在這裡自動恢復
+    audio.keepAlive(); // 音訊若被系統中斷（例如來電），在這裡自動恢復
     const now = Date.now();
+    // 量測：這個檢查實際上隔多久才跑一次。正常約 50 毫秒，手機忙碌時會被拖長。
+    const wall = performance.now();
+    if (T.stat.lastTick) T.stat.maxGap = Math.max(T.stat.maxGap, wall - T.stat.lastTick);
+    T.stat.lastTick = wall;
+
     let crossed = 0;
     let hadCue = false;
 
@@ -300,10 +324,15 @@
     if (crossed > 0) {
       const late = now - (T.roundEndAt - T.interval); // 距離剛跨過的邊界多久了
       if (crossed === 1 && late < LATE_LIMIT_MS) {
-        if (cueOn() && !hadCue) audio.cue(0); // 來不及預排（例如剛從背景回來）就立刻補響
-        announceFlip(T.round - 1);
+        if (!hadCue) {
+          // 來不及預排（例如剛從背景回來）就立刻補響
+          audio.note(`第 ${T.round - 1} 輪：來不及預排，晚 ${Math.round(late)} ms 補響`);
+          scheduleBoundary(0, T.round - 1);
+        }
+        flipVisual();
       } else {
         audio.stop(); // 清掉離開前已排定、現在已經過期的聲音
+        audio.note(`從背景回來，略過 ${crossed} 次提示`);
         toast(`計時在背景持續進行，已略過 ${crossed} 次提示`, 3600);
       }
       paintSegments();
@@ -321,9 +350,10 @@
   function scheduleSounds(remain) {
     if (!T.sched.boundary && remain <= LOOKAHEAD_MS) {
       T.sched.boundary = true;
-      const delay = Math.max(0, remain) / 1000;
-      if (T.round >= T.total) audio.finish(delay);
-      else if (cueOn()) audio.cue(delay);
+      scheduleBoundary(Math.max(0, remain) / 1000, T.round);
+      // 每輪記一行量測，用來追查「聲音比畫面慢」是發生在哪一段
+      audio.note(`第 ${T.round} 輪：提前 ${Math.round(remain)} ms 排入，計時檢查最大間隔 ${Math.round(T.stat.maxGap)} ms，${audio.clockReport()}`);
+      T.stat.maxGap = 0;
     }
     if (!S.prewarn) return;
     for (let k = 3; k >= 1; k--) {
@@ -336,8 +366,8 @@
     }
   }
 
-  /** 一輪結束：閃畫面、語音播報 */
-  function announceFlip(flipNo) {
+  /** 一輪結束時的畫面效果：全畫面閃光與「翻面!」大字 */
+  function flipVisual() {
     replay(el.flash, 'go');
     replay(el.dial, 'flip');
     if (navigator.vibrate) {
@@ -345,12 +375,6 @@
         navigator.vibrate([180, 80, 180]); // iPhone 不支援，Android 才會震動
       } catch (_) { /* 略過 */ }
     }
-    if (!voiceOn()) return;
-    const left = T.total - flipNo; // 還剩幾輪（無限循環時為 Infinity）
-    let text = `翻面，第 ${flipNo} 次`;
-    if (left === 1) text = '翻面，最後一輪';
-    else if (left === 2) text = '翻面，還剩兩輪';
-    audio.speak(text, cueOn() ? audio.cueGapMs() : 0);
   }
 
   /** 結束計時。by：auto 全部輪數完成｜manual 手動結束｜limit 無限循環達到上限 */
@@ -369,13 +393,11 @@
       if (!T.sched.boundary) {
         // 正常情況下結束音樂已經預排好了；會走到這裡代表是從背景回來才發現時間已到
         audio.stop();
-        audio.finish(0);
+        scheduleBoundary(0, T.total);
       }
-      if (voiceOn()) audio.speak('計時完成', audio.finishMs() + 150);
       replay(el.flash, 'ok');
     } else {
       audio.stop();
-      audio.cancelSpeech();
       audio.endSignal();
       if (by === 'limit') toast('無限循環已滿一小時，自動結束', 5000);
     }
@@ -402,7 +424,6 @@
   /** 回到待機（不留紀錄） */
   function backToIdle() {
     audio.stop();
-    audio.cancelSpeech();
     loadIdle();
     setMode('idle');
   }
@@ -529,10 +550,16 @@
   }
 
   /** 計時中每一格畫面都重畫，圓環才會平順前進 */
-  function frame() {
+  let lastFrameAt = 0;
+  function frame(stamp) {
     rafId = 0;
     if (T.mode !== 'running') return;
-    paint(false);
+    // 螢幕每秒更新 60～120 次，但圓環不需要畫那麼勤；隔一段時間才畫一次，把時間留給計時檢查
+    const t = typeof stamp === 'number' ? stamp : performance.now();
+    if (Math.abs(t - lastFrameAt) >= FRAME_MS - 4) {
+      lastFrameAt = t;
+      paint(false);
+    }
     rafId = requestAnimationFrame(frame);
   }
 
@@ -680,19 +707,39 @@
     });
   }
 
-  function syncVoices() {
-    const status = audio.speechStatus();
-    const options = audio.voiceOptions();
-    el.voiceSel.textContent = '';
-    el.voiceSel.append(h('option', { value: '', text: '系統預設' }));
-    options.forEach((v) => el.voiceSel.append(h('option', { value: v.uri, text: v.name })));
-    el.voiceSel.value = options.some((v) => v.uri === S.voiceURI) ? S.voiceURI : '';
-    el.voiceRow.hidden = options.length < 2;
-    el.voiceTest.disabled = status === 'none';
-    el.voiceHint.hidden = status === 'ok';
-    el.voiceHint.textContent = status === 'none'
-      ? '這個瀏覽器不支援語音播報，請改用「提示聲」。'
-      : '這台裝置找不到中文語音，播報可能沒有聲音。';
+  let wantVoicePreview = false;
+
+  /** 試聽語音；還不能播的時候說明原因 */
+  function previewVoice() {
+    audio.unlock();
+    if (S.voiceVolume <= 0) {
+      toast('語音音量目前是 0');
+      return;
+    }
+    const status = audio.voiceStatus();
+    if (status === 'ready') {
+      audio.preview('voice');
+      return;
+    }
+    wantVoicePreview = status === 'loading' || status === 'waiting'; // 載入完成後自動播一次
+    if (status === 'error') toast('語音載入失敗，請確認網路後重新開啟 App', 3600);
+    else if (wantVoicePreview) toast('語音載入中…');
+  }
+
+  function syncVoice() {
+    el.voiceSeg.querySelectorAll('button').forEach((b) => {
+      b.setAttribute('aria-checked', String(b.dataset.voice === S.voice));
+    });
+    const status = audio.voiceStatus();
+    const text = {
+      loading: '語音載入中…',
+      waiting: '語音會在第一次按下按鈕後準備好。',
+      error: '語音載入失敗（第一次使用需要網路）。目前只會播放提示聲，請確認網路後重新開啟 App。',
+      none: '這個版本沒有語音。',
+    }[S.mode === 'cue' && status !== 'error' ? 'ready' : status] || '';
+    el.voiceHint.textContent = text;
+    el.voiceHint.hidden = !text;
+    el.voiceHint.classList.toggle('warn', status === 'error');
   }
 
   function syncSettings() {
@@ -701,8 +748,8 @@
     });
     el.modeHint.textContent = {
       cue: '每輪結束時播放提示聲。',
-      voice: '每輪結束時語音播報「翻面，第幾次」，快結束時會提醒還剩幾輪。',
-      both: '先響提示聲，接著語音播報「翻面，第幾次」，快結束時會提醒還剩幾輪。',
+      voice: '每輪結束時語音報「翻面，第幾次」，快結束時會提醒還剩幾輪。',
+      both: '先響提示聲，緊接著語音報「翻面，第幾次」，快結束時會提醒還剩幾輪。',
     }[S.mode];
     markOptions(el.cueList, sounds.cue(S.cue).id);
     markOptions(el.finishList, sounds.finish(S.finish).id);
@@ -714,7 +761,7 @@
     const hint = muteHintText();
     el.muteHint.textContent = hint;
     el.muteHint.hidden = !hint;
-    syncVoices();
+    syncVoice();
     paintDiag();
   }
 
@@ -751,9 +798,12 @@
         store.saveSettings();
         syncSettings();
         audio.unlock();
-        // 在點擊當下直接試聽；對 iPhone 來說這同時「解鎖」了之後的自動語音播報
-        if (S.mode === 'cue') audio.preview('cue', S.cue);
-        else audio.speak(SAMPLE_TEXT);
+        if (S.mode === 'cue') {
+          audio.preview('cue', S.cue);
+        } else {
+          audio.loadVoice(S.voice); // 第一次用到語音時才下載語音檔
+          previewVoice();
+        }
       });
     });
 
@@ -770,20 +820,33 @@
     el.voiceVol.addEventListener('input', () => {
       S.voiceVolume = Number(el.voiceVol.value);
       setSlider(el.voiceVol, S.voiceVolume, el.voiceVolVal);
+      audio.applyVolume();
     });
     el.voiceVol.addEventListener('change', () => {
       store.saveSettings();
-      audio.speak(SAMPLE_TEXT);
+      audio.loadVoice(S.voice);
+      previewVoice();
     });
-    el.voiceSel.addEventListener('change', () => {
-      S.voiceURI = el.voiceSel.value;
-      store.saveSettings();
-      audio.speak(SAMPLE_TEXT);
+    // 人聲選擇：語音包超過一種時才顯示
+    const voices = audio.voiceList();
+    el.voiceRow.hidden = voices.length < 2;
+    voices.forEach((v) => {
+      el.voiceSeg.append(h('button', {
+        type: 'button', role: 'radio', 'data-voice': v.id, text: v.name,
+        onclick: () => {
+          S.voice = v.id;
+          store.saveSettings();
+          audio.unlock();
+          audio.stopPreview();
+          audio.loadVoice(v.id);
+          syncVoice();
+          previewVoice();
+        },
+      }));
     });
     el.voiceTest.addEventListener('click', () => {
-      audio.unlock();
-      if (S.voiceVolume <= 0) toast('語音音量目前是 0');
-      audio.speak(SAMPLE_TEXT);
+      audio.loadVoice(S.voice);
+      previewVoice();
     });
 
     bindSwitch(el.swPrewarn, 'prewarn', () => {
@@ -814,7 +877,14 @@
       }
     });
 
-    audio.onvoices = syncVoices;
+    audio.onvoice = () => {
+      syncVoice();
+      if (wantVoicePreview && audio.voiceStatus() === 'ready') {
+        wantVoicePreview = false;
+        if (openSheets.includes(el.settingsSheet)) audio.preview('voice');
+      }
+    };
+    if (S.mode !== 'cue') audio.loadVoice(S.voice); // 有用到語音才下載語音檔
     syncSettings();
   }
 

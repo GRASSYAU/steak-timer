@@ -26,7 +26,7 @@
     finish: 'fanfare',   // 結束音樂
     cueVolume: 100,      // 提示聲音量 0–100
     voiceVolume: 100,    // 語音音量 0–100
-    voiceURI: '',        // 指定語音人聲；空字串＝系統預設
+    voice: 'f1',         // 語音的人聲（語音包代號，見 voicemap.js）
     prewarn: true,       // 最後 3 秒預告音
     playWhenMuted: true, // iPhone 靜音模式下仍發出聲音
     autoLog: true,       // 自動記錄每次料理
@@ -79,8 +79,8 @@
       if (typeof raw[k] === 'boolean') s[k] = raw[k];
     });
     if (['cue', 'voice', 'both'].includes(raw.mode)) s.mode = raw.mode;
-    ['cue', 'finish', 'voiceURI'].forEach((k) => {
-      if (typeof raw[k] === 'string' && raw[k].length <= 200) s[k] = raw[k];
+    ['cue', 'finish', 'voice'].forEach((k) => {
+      if (typeof raw[k] === 'string' && raw[k].length <= 40) s[k] = raw[k];
     });
     return s;
   }

@@ -7,7 +7,7 @@
  *   版本變了，瀏覽器才會重新下載整份離線快取，並清掉舊版。設定頁最下方會顯示目前版本。
  * ★ 新增檔案時，記得把路徑加進 FILES，離線時才讀得到。
  */
-const VERSION = 'steak-timer-v3';
+const VERSION = 'steak-timer-v4';
 
 const FILES = [
   './',
@@ -15,6 +15,7 @@ const FILES = [
   './style.css',
   './js/store.js',
   './js/sounds.js',
+  './js/voicemap.js',
   './js/audio.js',
   './js/app.js',
   './manifest.webmanifest',
@@ -23,11 +24,15 @@ const FILES = [
   './icons/apple-touch-icon.png',
 ];
 
+// 語音檔比較大（每個約 1 MB）。下載失敗時不該連帶讓整個離線功能裝不起來，所以和上面的必要檔案分開處理。
+const VOICE_FILES = ['./voice/f1.mp3', './voice/m1.mp3'];
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(VERSION)
       // cache: 'reload' 表示略過瀏覽器的 HTTP 快取，直接向伺服器要最新的檔案
-      .then((cache) => cache.addAll(FILES.map((url) => new Request(url, { cache: 'reload' }))))
+      .then((cache) => cache.addAll(FILES.map((url) => new Request(url, { cache: 'reload' })))
+        .then(() => Promise.all(VOICE_FILES.map((url) => cache.add(new Request(url, { cache: 'reload' })).catch(() => {})))))
       .then(() => self.skipWaiting())
   );
 });

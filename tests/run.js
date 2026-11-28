@@ -13,7 +13,7 @@ const ROOT = path.join(__dirname, '..');
 const PREFIX = '/steak-timer/';
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg',
 };
 
 const server = http.createServer((req, res) => {
@@ -53,7 +53,7 @@ function runSuite(name, base) {
 server.listen(0, '127.0.0.1', async () => {
   const base = `http://localhost:${server.address().port}${PREFIX}`;
   const only = process.argv[2]; // 可指定只跑某一個，例如：node tests/run.js logic
-  const suites = ['sounds', 'pwa', 'realtime', 'logic'].filter((name) => !only || name === only);
+  const suites = ['sounds', 'voice', 'pwa', 'realtime', 'logic'].filter((name) => !only || name === only);
   const failed = [];
   for (const name of suites) {
     if (!(await runSuite(name, base))) failed.push(name);

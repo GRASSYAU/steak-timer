@@ -212,15 +212,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   transition: stroke .35s;
 }
 .seg.done { stroke: var(--amber); }
-.seg.current { stroke: var(--ember); animation: segPulse 1.1s ease-in-out infinite; }
-.app[data-mode="paused"] .seg.current { animation: none; }
+.seg.current { stroke: var(--ember); }
 .app[data-mode="done"] .seg.done { stroke: var(--ok); }
-@keyframes segPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .35; }
-}
 
-/* 內圈：本輪進度 */
+/* 內圈：本輪進度
+   這幾個會動的元素刻意不加光暈濾鏡（filter）。SVG 加了濾鏡後，每動一下都要整張重新運算，
+   很吃手機效能，會拖慢背後的計時檢查，讓聲音比畫面晚。光暈改由圓盤背後不會動的漸層提供。 */
 .ring-track { fill: none; stroke: rgba(255, 236, 224, .07); stroke-width: 14; }
 .ring-prog {
   fill: none;
@@ -228,11 +225,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   stroke-linecap: round;
   stroke-dasharray: 728.85;      /* 圓周長 2πr，r = 116 */
   stroke-dashoffset: 728.85;
-  filter: drop-shadow(0 0 7px rgba(255, 120, 50, .6));
 }
-.ring-tip { fill: #fff4e8; filter: drop-shadow(0 0 6px rgba(255, 180, 100, .95)); }
-.dial.is-hot .ring-prog { stroke: var(--hot); filter: drop-shadow(0 0 10px rgba(255, 74, 46, .85)); }
-.app[data-mode="done"] .ring-prog { stroke: var(--ok); filter: drop-shadow(0 0 9px rgba(111, 208, 140, .6)); }
+.ring-tip { fill: #fff4e8; stroke: rgba(255, 190, 120, .55); stroke-width: 3; }
+.dial.is-hot .ring-prog { stroke: var(--hot); }
+.app[data-mode="done"] .ring-prog { stroke: var(--ok); }
 .app[data-mode="paused"] .ring-prog { opacity: .55 !important; }
 
 .dial-center {
@@ -525,7 +521,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 /* 三選一切換 */
 .segctl {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 4px;
   padding: 4px;
   border-radius: 16px;

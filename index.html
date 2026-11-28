@@ -156,17 +156,17 @@
       </section>
 
       <section class="group">
-        <h3>語音播報</h3>
+        <h3>語音</h3>
         <div class="field">
           <div class="field-head"><label for="voiceVol">語音音量</label><output id="voiceVolVal" for="voiceVol">100%</output></div>
           <input type="range" id="voiceVol" min="0" max="100" step="5" value="100">
         </div>
-        <div class="row" id="voiceRow" hidden>
-          <div class="row-text"><b>語音人聲</b></div>
-          <select id="voiceSel" aria-label="語音人聲"></select>
+        <div class="field" id="voiceRow" hidden>
+          <div class="field-head"><span>人聲</span></div>
+          <div class="segctl" id="voiceSeg" role="radiogroup" aria-label="人聲"></div>
         </div>
         <button class="btn ghost wide" id="voiceTest" type="button"><svg class="ic" aria-hidden="true"><use href="#i-speaker"/></svg>試聽語音</button>
-        <p class="hint warn" id="voiceHint" hidden></p>
+        <p class="hint" id="voiceHint" hidden></p>
       </section>
 
       <section class="group">
@@ -301,6 +301,7 @@
 
 <script src="js/store.js"></script>
 <script src="js/sounds.js"></script>
+<script src="js/voicemap.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/app.js"></script>
 </body>
