@@ -25,7 +25,7 @@ const OLD_VERSION = 'steak-timer-v0';
   ok(keys.join() === VERSION && !keys.includes(OLD_VERSION), '只留下新版快取，舊版已清除', keys);
   const cached = await p.evaluate(async (v) => (await (await caches.open(v)).keys()).map(r => new URL(r.url).pathname.replace('/steak-timer', '')).sort(), VERSION);
   ok(['/', '/index.html', '/style.css', '/js/store.js', '/js/sounds.js', '/js/audio.js', '/js/app.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png', '/js/voicemap.js'].every(f => cached.includes(f)), '所有檔案都已快取', cached);
-  ok(['/voice/f1.mp3', '/voice/m1.mp3'].every(f => cached.includes(f)), '語音檔也已快取（離線時語音可用）', cached.filter(f => f.includes('voice')));
+  ok(cached.includes('/voice/f1.mp3'), '語音檔也已快取（離線時語音可用）', cached.filter(f => f.includes('voice')));
   ok((await p.textContent('#about')).startsWith('版本 ' + VERSION.replace('steak-timer-', '')), '設定頁顯示版本', await p.textContent('#about'));
   const man = await p.evaluate(async () => (await fetch('manifest.webmanifest')).json());
   ok(man.display === 'standalone' && man.start_url === './' && man.icons.length === 2, 'manifest 正確');

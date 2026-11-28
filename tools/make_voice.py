@@ -6,41 +6,58 @@
     所以語音改成預先合成好的音檔，和提示聲走同一條管道播放。
     每一種人聲是一個 mp3：把所有句子接在一起（中間留空白），App 播放時只取其中一段。
 
+語音來源
+    Google Cloud Text-to-Speech 的臺灣中文語音（cmn-TW）。
+    只有「產生音檔」時需要呼叫 Google；App 播放的是產生好的 mp3，不需要金鑰，也不會連到 Google。
+
 需要的東西
-    pip install sherpa-onnx numpy scipy pypinyin
-    ffmpeg（要有 libmp3lame）
-    語音合成模型 Kokoro v1.1-zh（Apache-2.0 授權），下載後解壓縮：
-      https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2
-    （選用）語音辨識模型 SenseVoice，用來自動檢查每一句有沒有念對：
-      https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2
+    ffmpeg（要有 libmp3lame）、Python 3、numpy
+    Google Cloud 專案：啟用 Cloud Text-to-Speech API，並建立一組 API 金鑰
+    （選用）語音辨識，用來自動檢查每一句有沒有念對：
+      pip install sherpa-onnx pypinyin
+      模型 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2
 
 用法
-    python3 tools/make_voice.py --model 路徑/kokoro-multi-lang-v1_1 --asr 路徑/sherpa-onnx-sense-voice-...
+    export GOOGLE_TTS_KEY=你的金鑰        # 金鑰等同密碼：只放在環境變數，不要寫進任何檔案、不要提交到 Git
+    python3 tools/make_voice.py --asr 路徑/sherpa-onnx-sense-voice-...
 
-想換人聲：改下面 PACKS 裡的 sid（模型內建 100 多種聲音，編號 3 以後是中文）。
+    合成過的句子會暫存在本機，重跑時不會重複呼叫 Google（調整音量處理時很有用）。
+
+想換人聲：改下面 PACKS 裡的 voice（可用的名稱見 Google 文件，例如 cmn-TW-Wavenet-A／B／C）。
 想改句子：改 phrases()；句子代號要和 js/audio.js 裡用到的一致。
 """
 import argparse
+import base64
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 import wave
 
 import numpy as np
 
-# 每一種人聲：代號、顯示名稱、模型裡的聲音編號、語速
+# 每一種人聲：代號、顯示名稱、Google 的語音名稱、語速（1.0＝原速）
 PACKS = [
-    {'id': 'f1', 'name': '女聲', 'sid': 21, 'speed': 1.08},
-    {'id': 'm1', 'name': '男聲', 'sid': 81, 'speed': 1.04},
+    {'id': 'f1', 'name': '女聲', 'voice': 'cmn-TW-Wavenet-A', 'rate': 1.0},
 ]
 
-RATE = 24000        # 輸出取樣率（Kokoro 的原生取樣率）
+LANG = 'cmn-TW'
+RATE = 24000        # 取樣率
 GAP = 0.25          # 句子之間的空白（秒）。App 取用時前後會多取幾十毫秒，空白要夠寬
 LEAD = 0.30         # 檔案開頭的空白（mp3 的頭幾個影格解碼時可能不完整）
-TARGET_RMS = 0.18   # 每句調到一致的響度
-CEILING = 0.84      # 峰值上限（壓縮成 mp3 後波形會再高一點，所以要留空間，否則會破音）
+PEAK_MAX = 0.97     # 壓縮成 mp3 後允許的最大峰值（超過就把上限調低重做，避免破音）
+
+# 音量處理：廚房很吵、手機喇叭又小，所以把人聲做得又滿又清楚
+#   1. 等化（EQ）：濾掉 110 Hz 以下（手機喇叭發不出來，只會白白占用音量），
+#      並把 3 kHz 附近提高一些（咬字更清楚）
+#   2. 把整體音量推高到 TARGET_RMS，超過上限的高峰交給限制器平順地壓下來
+EQ = 'highpass=f=110,equalizer=f=3000:t=q:w=0.9:g=3.5'
+TARGET_RMS = 0.34   # 人聲的平均音量（0～1）。數字越大越響，但高峰被壓得越多、聲音越「扁」
+CEILING = 0.88      # 限制器的峰值上限
 
 CN = '零一二三四五六七八九'
 
@@ -53,39 +70,52 @@ def numeral(n):
 
 
 def phrases():
-    """回傳 [(代號, 要念的文字)]。合成模型吃簡體字，所以這裡用簡體；右邊註解是對應的正體。"""
+    """回傳 [(代號, 要念的文字)]"""
     items = [
-        ('start', '开始计时'),           # 開始計時（單獨兩個字的「開始」太短，合成出來容易含糊）
-        ('done', '计时完成'),            # 計時完成
-        ('left2', '翻面，还剩两轮'),      # 翻面，還剩兩輪
-        ('last', '翻面，最后一轮'),       # 翻面，最後一輪
-        ('flip', '翻面'),               # 翻面（超過 99 次時只說這句）
+        ('start', '開始計時'),
+        ('done', '計時完成'),
+        ('left2', '翻面，還剩兩輪'),
+        ('last', '翻面，最後一輪'),
+        ('flip', '翻面'),               # 超過 99 次時只說這句
     ]
-    items += [(f'n{n:03d}', f'翻面，第{numeral(n)}次') for n in range(1, 100)]  # 翻面，第 N 次
+    items += [(f'n{n:03d}', f'翻面，第{numeral(n)}次') for n in range(1, 100)]
     return items
 
 
 # ---------------------------------------------------------------- 合成與辨識
-def make_tts(model_dir):
-    import sherpa_onnx
-    m = model_dir
-    kokoro = sherpa_onnx.OfflineTtsKokoroModelConfig(
-        model=f'{m}/model.onnx', voices=f'{m}/voices.bin', tokens=f'{m}/tokens.txt',
-        data_dir=f'{m}/espeak-ng-data', dict_dir=f'{m}/dict',
-        lexicon=f'{m}/lexicon-us-en.txt,{m}/lexicon-zh.txt')
-    cfg = sherpa_onnx.OfflineTtsConfig(
-        model=sherpa_onnx.OfflineTtsModelConfig(kokoro=kokoro, num_threads=os.cpu_count() or 2),
-        rule_fsts=','.join(f'{m}/{f}' for f in ('date-zh.fst', 'number-zh.fst', 'phone-zh.fst')),
-        max_num_sentences=1)
-    if not cfg.validate():
-        sys.exit('語音合成模型的設定無效，請確認 --model 路徑')
-    tts = sherpa_onnx.OfflineTts(cfg)
-    if tts.sample_rate != RATE:
-        sys.exit(f'模型的取樣率是 {tts.sample_rate}，請把 RATE 改成一致')
+def make_synth(key, cache_dir):
+    """回傳 synth(text, voice, rate) -> 波形。結果會暫存，重跑時不重複呼叫 Google。"""
+    os.makedirs(cache_dir, exist_ok=True)
 
-    def synth(text, sid, speed):
-        audio = tts.generate(text, sid=sid, speed=speed)
-        return np.asarray(audio.samples, dtype=np.float32)
+    def synth(text, voice, rate):
+        name = hashlib.sha1(f'{voice}|{rate}|{RATE}|{text}'.encode()).hexdigest() + '.wav'
+        path = os.path.join(cache_dir, name)
+        if not os.path.exists(path):
+            if not key:
+                sys.exit('找不到金鑰：請先設定環境變數 GOOGLE_TTS_KEY')
+            body = json.dumps({
+                'input': {'text': text},
+                'voice': {'languageCode': LANG, 'name': voice},
+                'audioConfig': {'audioEncoding': 'LINEAR16', 'sampleRateHertz': RATE, 'speakingRate': rate},
+            }).encode()
+            req = urllib.request.Request('https://texttospeech.googleapis.com/v1/text:synthesize', data=body,
+                                         headers={'X-Goog-Api-Key': key, 'Content-Type': 'application/json'})
+            try:
+                with urllib.request.urlopen(req, timeout=60) as res:
+                    audio = base64.b64decode(json.load(res)['audioContent'])
+            except urllib.error.HTTPError as err:
+                detail = err.read().decode('utf-8', 'replace')
+                try:
+                    detail = json.loads(detail)['error']['message']
+                except (ValueError, KeyError):
+                    pass
+                sys.exit(f'Google 語音服務回報錯誤（HTTP {err.code}）：{detail}')
+            with open(path, 'wb') as f:
+                f.write(audio)
+        with wave.open(path, 'rb') as w:
+            if w.getframerate() != RATE or w.getnchannels() != 1 or w.getsampwidth() != 2:
+                sys.exit('Google 回傳的音訊格式和預期不同')
+            return np.frombuffer(w.readframes(w.getnframes()), dtype='<i2').astype(np.float32) / 32768
     return synth
 
 
@@ -102,7 +132,7 @@ def make_asr(asr_dir):
         s = samples / max(1e-6, float(np.abs(samples).max())) * 0.9
         pad = np.zeros(int(RATE * 0.4), dtype=np.float32)
         stream = rec.create_stream()
-        stream.accept_waveform(RATE, np.concatenate([pad, s, pad]))
+        stream.accept_waveform(RATE, np.concatenate([pad, s.astype(np.float32), pad]))
         rec.decode_stream(stream)
         return stream.result.text
     return hear
@@ -125,37 +155,16 @@ def distance(a, b):
 
 
 # ---------------------------------------------------------------- 聲音處理
-def polish(samples):
-    """把一句話整理成可以直接播放的片段：去掉頭尾空白、讓人聲在手機喇叭上更清楚、響度一致。"""
-    from scipy import signal
+def trim(samples):
+    """去掉頭尾的空白（只留一點點），並做淡入淡出，避免接起來時有「啪」的雜音"""
     s = samples.astype(np.float64)
-
-    # 1. 去掉頭尾的空白，只留一點點
     level = np.abs(s)
-    loud = np.where(level > max(0.008, 0.03 * level.max()))[0]
+    loud = np.where(level > max(0.004, 0.02 * level.max()))[0]
     if len(loud) == 0:
         raise ValueError('合成結果是空的')
-    a = max(0, loud[0] - int(RATE * 0.015))
-    b = min(len(s), loud[-1] + int(RATE * 0.06))
+    a = max(0, loud[0] - int(RATE * 0.02))
+    b = min(len(s), loud[-1] + int(RATE * 0.07))
     s = s[a:b]
-
-    # 2. 濾掉 110 Hz 以下（手機喇叭發不出來，只會白白占用音量），並把 3 kHz 附近稍微提高（咬字更清楚）
-    s = signal.sosfilt(signal.butter(2, 110, 'highpass', fs=RATE, output='sos'), s)
-    f0, gain_db, q = 3000.0, 3.5, 0.9
-    amp = 10 ** (gain_db / 40)
-    w0 = 2 * np.pi * f0 / RATE
-    alpha = np.sin(w0) / (2 * q)
-    bq = [1 + alpha * amp, -2 * np.cos(w0), 1 - alpha * amp]
-    aq = [1 + alpha / amp, -2 * np.cos(w0), 1 - alpha / amp]
-    s = signal.lfilter(np.array(bq) / aq[0], np.array(aq) / aq[0], s)
-
-    # 3. 響度調到一致；超過上限的尖峰用平滑的方式壓下來（不是硬切，避免破音）
-    s *= TARGET_RMS / max(1e-9, float(np.sqrt(np.mean(s ** 2))))
-    knee = 0.72
-    over = np.abs(s) > knee
-    s[over] = np.sign(s[over]) * (knee + (CEILING - knee) * np.tanh((np.abs(s[over]) - knee) / (CEILING - knee)))
-
-    # 4. 頭尾淡入淡出，避免「啪」的雜音
     fade_in, fade_out = int(RATE * 0.004), int(RATE * 0.03)
     s[:fade_in] *= np.linspace(0, 1, fade_in)
     s[-fade_out:] *= np.linspace(1, 0, fade_out)
@@ -170,34 +179,82 @@ def write_wav(path, samples):
         f.writeframes((np.clip(samples, -1, 1) * 32767).astype('<i2').tobytes())
 
 
-def read_mp3(path):
-    """用 ffmpeg 把 mp3 解回波形（用來檢查壓縮後的成品）"""
+def read_audio(path):
+    """用 ffmpeg 把音檔解回波形（用來檢查壓縮後的成品）"""
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-f', 'f32le', '-ac', '1', '-ar', str(RATE), '-'],
                          check=True, capture_output=True).stdout
     return np.frombuffer(raw, dtype='<f4')
 
 
+def equalize(samples):
+    """用 ffmpeg 做等化（線性濾波，不會改變聲音的時間位置）"""
+    out = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'f32le', '-ar', str(RATE), '-ac', '1', '-i', '-',
+                          '-af', EQ, '-f', 'f32le', '-ar', str(RATE), '-ac', '1', '-'],
+                         input=samples.astype('<f4').tobytes(), check=True, capture_output=True).stdout
+    return np.frombuffer(out, dtype='<f4').astype(np.float64)[:len(samples)]
+
+
+def limit(x, ceiling, lookahead=0.004, release=0.08):
+    """限制器：讓波形不超過 ceiling，而且不是硬切（硬切會破音）。
+
+    做法：先算出每個時間點「要乘上多少才不會超過上限」，再往前看幾毫秒，
+    在高峰到來之前就開始把音量平順地降下來；高峰過後再慢慢放回去。
+    """
+    need = np.minimum(1.0, ceiling / np.maximum(np.abs(x), 1e-9))
+    ahead_n = max(1, int(RATE * lookahead))
+    # 往前看：每一點取「接下來 ahead_n 個取樣」裡最小的增益
+    padded = np.concatenate([need, np.ones(ahead_n)])
+    ahead = np.lib.stride_tricks.sliding_window_view(padded, ahead_n + 1).min(axis=1)
+    # 釋放：增益只能慢慢回升到 1，不能瞬間彈回去（否則音量會忽大忽小）
+    coef = 1.0 - np.exp(-1.0 / (RATE * release))
+    gain = np.empty_like(ahead)
+    cur = 1.0
+    for i, a in enumerate(ahead.tolist()):
+        cur = a if a < cur else min(a, cur + (1.0 - cur) * coef)
+        gain[i] = cur
+    # 啟動：對過去 ahead_n 個取樣取平均，讓增益平順地降下來，剛好在高峰那一點降到位
+    csum = np.cumsum(np.concatenate([np.full(ahead_n, gain[0]), gain]))
+    smooth = (csum[ahead_n:] - csum[:-ahead_n]) / ahead_n
+    return x * np.minimum(smooth, need)
+
+
+def loudness(x, spans, target, ceiling):
+    """把人聲的平均音量調到 target：反覆「調整增益 → 限制高峰 → 量音量」直到達標。
+    spans 是每一句在 x 裡的 (開始, 長度)，量音量時只看有人聲的部分。"""
+    def voiced_rms(y):
+        return float(np.sqrt(np.mean(np.concatenate([y[a:a + n] for a, n in spans]) ** 2)))
+    drive = target / max(1e-9, voiced_rms(x))
+    y = x
+    for _ in range(6):
+        y = limit(x * drive, ceiling)
+        now = voiced_rms(y)
+        if abs(now - target) / target < 0.01:
+            break
+        drive *= target / now
+    return y, voiced_rms(y)
+
+
 # ---------------------------------------------------------------- 主流程
 def build_pack(pack, synth, hear, out_dir, bitrate):
-    print(f"\n== {pack['id']}（{pack['name']}，聲音編號 {pack['sid']}）")
+    print(f"\n== {pack['id']}（{pack['name']}，{pack['voice']}）")
     clips = []
     retried = []
     for seg_id, text in phrases():
         best = None
-        # 念錯時換個語速、或在句尾加句號重試，取第一個辨識正確的；都不對就留最接近的
-        for factor, tail in ((1.0, ''), (0.94, ''), (1.06, ''), (1.0, '。'), (0.88, ''), (0.94, '。'), (1.12, '')):
-            clip = polish(synth(text + tail, pack['sid'], pack['speed'] * factor))
+        # 辨識不符時換個語速重試，取第一個相符的；都不符就留最接近的
+        for factor in (1.0, 0.94, 1.06):
+            clip = trim(synth(text, pack['voice'], round(pack['rate'] * factor, 3)))
             if hear is None:
-                best = (0, clip, '', (factor, tail))
+                best = (0, clip, '', factor)
                 break
             heard = hear(clip)
             miss = distance(pinyin(text), pinyin(heard))
             if best is None or miss < best[0]:
-                best = (miss, clip, heard, (factor, tail))
+                best = (miss, clip, heard, factor)
             if miss == 0:
                 break
-        if best[3] != (1.0, ''):
-            retried.append(f'{text}（語速 ×{best[3][0]}{"，加句號" if best[3][1] else ""}）')
+        if best[3] != 1.0:
+            retried.append(f'{text}（語速 ×{best[3]}）')
         if best[0]:
             print(f'   ⚠ {seg_id} 「{text}」辨識成「{best[2]}」，請人工確認')
         clips.append((seg_id, text, best[1]))
@@ -214,28 +271,37 @@ def build_pack(pack, synth, hear, out_dir, bitrate):
 
     os.makedirs(os.path.join(out_dir, 'voice'), exist_ok=True)
     mp3 = os.path.join(out_dir, 'voice', f"{pack['id']}.mp3")
+
     def encode(samples):
         with tempfile.TemporaryDirectory() as tmp:
             wav = os.path.join(tmp, 'sprite.wav')
             write_wav(wav, samples)
             subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', wav, '-ac', '1', '-ar', str(RATE),
                             '-c:a', 'libmp3lame', '-b:a', bitrate, '-map_metadata', '-1', mp3], check=True)
-        return read_mp3(mp3)
+        return read_audio(mp3)
 
-    # 壓縮成 mp3 後波形的峰值會變高；如果超過安全範圍，就把整體音量調小一點再壓一次
-    decoded = encode(sprite)
-    peak = float(np.abs(decoded).max())
-    if peak > 0.95:
-        sprite = sprite * (0.93 / peak)
-        clips = [(seg_id, text, clip * (0.93 / peak)) for seg_id, text, clip in clips]
-        decoded = encode(sprite)
+    # 等化 → 調到目標音量（限制高峰）→ 壓縮成 mp3。
+    # mp3 壓縮後波形的峰值會比限制器的上限再高一點；超過安全範圍就把上限調低重做。
+    spans = [(int(s * RATE), int(d * RATE)) for s, d in segs.values()]
+    equalized = equalize(sprite)
+    ceiling = CEILING
+    for _ in range(5):
+        processed, _ = loudness(equalized, spans, TARGET_RMS, ceiling)
+        decoded = encode(processed)
+        peak = float(np.abs(decoded).max())
+        if peak <= PEAK_MAX:
+            break
+        ceiling = round(ceiling * PEAK_MAX / peak * 0.985, 3)
+    limit = ceiling
 
-    # 檢查壓縮後的成品：位置有沒有跑掉、每一句是否仍然念對
-    probe_id = clips[0][0]
+    # 檢查成品：位置有沒有跑掉、每一句是否仍然念對、整體有多響
+    probe_id, _, ref = clips[0]
     start = int(segs[probe_id][0] * RATE)
-    ref = clips[0][2]
-    window = decoded[max(0, start - 2400): start + len(ref) + 2400]
-    shift = (int(np.argmax(np.correlate(window, ref, 'valid'))) - min(2400, start)) / RATE * 1000
+    search = int(RATE * 0.1)
+    window = decoded[max(0, start - search): start + len(ref) + search]
+    shift = (int(np.argmax(np.correlate(window, ref, 'valid'))) - min(search, start)) / RATE * 1000
+    voiced = np.concatenate([decoded[int(s * RATE): int((s + d) * RATE)] for s, d in segs.values()])
+    rms = float(np.sqrt(np.mean(voiced ** 2)))
     wrong = 0
     if hear is not None:
         for seg_id, text, _ in clips:
@@ -245,23 +311,29 @@ def build_pack(pack, synth, hear, out_dir, bitrate):
             if distance(pinyin(text), pinyin(heard)):
                 wrong += 1
                 print(f'   ⚠ 壓縮後 {seg_id} 「{text}」辨識成「{heard}」')
-    peak = float(np.abs(decoded).max())
     print(f'   {len(clips)} 句，總長 {len(sprite) / RATE:.0f} 秒，檔案 {os.path.getsize(mp3) / 1024:.0f} KB，'
-          f'峰值 {peak:.2f}，壓縮後位置偏移 {shift:+.0f} ms'
-          + (f'，壓縮後辨識不符 {wrong} 句' if hear is not None else '，未做辨識檢查')
+          f'峰值 {peak:.2f}（限制器上限 {limit}），人聲平均音量 {rms:.3f}，位置偏移 {shift:+.0f} ms'
+          + (f'，辨識不符 {wrong} 句' if hear is not None else '，未做辨識檢查')
           + (f'，換語速重試 {len(retried)} 句' if retried else ''))
-    return {'name': pack['name'], 'file': f"voice/{pack['id']}.mp3", 'segs': segs}
+
+    # 檔名後面加上內容的指紋：語音檔一換，網址就跟著變，瀏覽器不會拿舊的快取檔配上新的位置表
+    with open(mp3, 'rb') as f:
+        fingerprint = hashlib.sha1(f.read()).hexdigest()[:8]
+    return {'name': pack['name'], 'file': f"voice/{pack['id']}.mp3?v={fingerprint}", 'segs': segs}
 
 
 def main():
+    here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description='產生計時器的語音檔')
-    ap.add_argument('--model', required=True, help='Kokoro 模型資料夾')
     ap.add_argument('--asr', default='', help='SenseVoice 辨識模型資料夾（選用，用來檢查念得對不對）')
-    ap.add_argument('--out', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'), help='專案根目錄')
-    ap.add_argument('--bitrate', default='40k', help='mp3 位元率')
+    ap.add_argument('--out', default=os.path.join(here, '..'), help='專案根目錄')
+    # 位元率太低時，mp3 壓縮會讓被限制過的波形峰值回彈得很厲害，反而得把音量調小；64k 是實測後的折衷
+    ap.add_argument('--bitrate', default='64k', help='mp3 位元率')
+    ap.add_argument('--cache', default=os.path.join(tempfile.gettempdir(), 'steak-timer-voice-cache'),
+                    help='合成結果的暫存資料夾')
     args = ap.parse_args()
 
-    synth = make_tts(args.model)
+    synth = make_synth(os.environ.get('GOOGLE_TTS_KEY', '').strip(), args.cache)
     hear = make_asr(args.asr)
     packs = {p['id']: build_pack(p, synth, hear, args.out, args.bitrate) for p in PACKS}
 
@@ -270,7 +342,7 @@ def main():
         f.write('/* 語音包清單：由 tools/make_voice.py 自動產生，請勿手動修改。\n'
                 ' * 每個語音包是一個 mp3（所有句子接在一起），segs 記錄每一句的 [開始秒數, 長度秒數]。\n'
                 ' * 句子代號：start 開始計時｜done 計時完成｜left2 翻面，還剩兩輪｜last 翻面，最後一輪｜flip 翻面｜nNNN 翻面，第 N 次\n'
-                ' * 語音由 Kokoro v1.1-zh 模型（Apache-2.0）合成。\n'
+                ' * 語音由 Google Cloud Text-to-Speech 的臺灣中文語音合成。\n'
                 ' */\n'
                 '(function () {\n'
                 "  'use strict';\n"

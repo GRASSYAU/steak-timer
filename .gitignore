@@ -1,0 +1,3 @@
+# Python 執行時產生的暫存檔
+__pycache__/
+*.pyc

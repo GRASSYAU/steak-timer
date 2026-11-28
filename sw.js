@@ -7,7 +7,7 @@
  *   版本變了，瀏覽器才會重新下載整份離線快取，並清掉舊版。設定頁最下方會顯示目前版本。
  * ★ 新增檔案時，記得把路徑加進 FILES，離線時才讀得到。
  */
-const VERSION = 'steak-timer-v4';
+const VERSION = 'steak-timer-v5';
 
 const FILES = [
   './',
@@ -24,8 +24,8 @@ const FILES = [
   './icons/apple-touch-icon.png',
 ];
 
-// 語音檔比較大（每個約 1 MB）。下載失敗時不該連帶讓整個離線功能裝不起來，所以和上面的必要檔案分開處理。
-const VOICE_FILES = ['./voice/f1.mp3', './voice/m1.mp3'];
+// 語音檔比較大（約 1.8 MB）。下載失敗時不該連帶讓整個離線功能裝不起來，所以和上面的必要檔案分開處理。
+const VOICE_FILES = ['./voice/f1.mp3'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
